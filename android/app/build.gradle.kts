@@ -4,6 +4,7 @@ import org.gradle.process.ExecOperations
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
 }
 
 /** Builds the shared TypeScript reader page into this app's assets. */
@@ -83,11 +84,14 @@ androidComponents {
 dependencies {
     implementation(libs.coroutines.core)
     implementation(libs.okhttp)
+    implementation(libs.room.runtime)
     implementation(libs.serialization.json)
+    ksp(libs.room.compiler)
 
     testImplementation(libs.coroutines.test)
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
 
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
