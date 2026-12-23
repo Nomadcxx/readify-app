@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.nomadcxx.readify.model.ProviderId
+import io.github.nomadcxx.readify.web.BrowserHost
 import kotlinx.coroutines.launch
 
 @Composable
@@ -163,6 +165,22 @@ fun SettingsScreen(model: ReadifyViewModel, onClose: () -> Unit) {
                     ) { Text("Remove key") }
                 }
             }
+            Section("Websites") {
+                Text(
+                    "Sign in once to hear posts you subscribe to. You sign in on the site's own page, and Readify never sees your password.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedButton(onClick = { model.openPage(SUBSTACK_SIGN_IN) }) { Text("Sign in to Substack") }
+                    TextButton(
+                        onClick = {
+                            BrowserHost.forgetSites()
+                            message = "Signed out of every website."
+                        },
+                    ) { Text("Sign out of all") }
+                }
+            }
             Section("Saved audio") {
                 Text(
                     "Passages you've heard are kept on this phone, up to 150 MB, so hearing them again costs nothing.",
@@ -193,6 +211,8 @@ fun SettingsScreen(model: ReadifyViewModel, onClose: () -> Unit) {
         )
     }
 }
+
+private const val SUBSTACK_SIGN_IN = "https://substack.com/sign-in"
 
 @Composable
 private fun Section(title: String, content: @Composable () -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {

@@ -53,6 +53,15 @@ sealed interface HostMessage {
     ) : HostMessage
 
     @Serializable
+    @SerialName("load-article")
+    data class LoadArticle(
+        val documentId: String,
+        val article: Article,
+        val highlight: HighlightSettings,
+        val skipRules: SkipRules = SkipRules(),
+    ) : HostMessage
+
+    @Serializable
     @SerialName("sync")
     data class Sync(val documentId: String, val position: ActiveSyncPosition) : HostMessage
 

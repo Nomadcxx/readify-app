@@ -1,5 +1,6 @@
 import { extractPageDocumentFromRoot, type ExtractedDocument } from '../content/extractor';
 import { DualLayerHighlighter } from '../content/highlighter';
+import { renderArticle } from './article';
 import { parseHostMessage, type HostMessage, type ReaderMessage } from './protocol';
 import { renderText } from './text-document';
 
@@ -61,14 +62,17 @@ export function startReader(win: Window & { readifyHost?: ReadifyHost }): void {
     send({ type: 'follow-changed', following });
   };
 
-  function load(message: Extract<HostMessage, { type: 'load-text' }>): void {
+  function load(message: Extract<HostMessage, { type: 'load-text' | 'load-article' }>): void {
     const { documentId } = message;
     current?.highlighter.destroy();
     current = null;
     if (!following) setFollowing(true);
 
     try {
-      const root = renderText(doc, message.title, message.text);
+      const root =
+        message.type === 'load-article'
+          ? renderArticle(doc, message.article)
+          : renderText(doc, message.title, message.text);
       if (documentId !== shownId) doc.documentElement.scrollTop = 0;
       shownId = documentId;
       const extracted = extractPageDocumentFromRoot(doc, root, message.skipRules);
@@ -90,6 +94,7 @@ export function startReader(win: Window & { readifyHost?: ReadifyHost }): void {
     const message = parseHostMessage(event.data);
     switch (message?.type) {
       case 'load-text':
+      case 'load-article':
         load(message);
         break;
       case 'sync':

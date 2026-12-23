@@ -1,5 +1,6 @@
 package io.github.nomadcxx.readify.data
 
+import android.database.sqlite.SQLiteDatabase
 import io.github.nomadcxx.readify.model.SpeechChunk
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -51,6 +52,33 @@ class DocumentStoreTest {
         store.save(replacement)
 
         assertEquals(replacement, store.load("a"))
+    }
+
+    @Test
+    fun findsTheLastArticleSavedFromAnAddress() = runBlocking {
+        store.save(document("a").copy(url = "https://example.com/owls"))
+        store.save(document("b").copy(url = "https://example.com/owls"))
+        store.save(document("c"))
+
+        assertEquals("b", store.findByUrl("https://example.com/owls")?.id)
+        assertNull(store.findByUrl("https://example.com/bats"))
+    }
+
+    @Test
+    fun keepsTextSavedByTheFirstVersion() = runBlocking {
+        store.save(document("a", ReadingPosition(1, "block-1", 4)))
+        database.close()
+        val file = RuntimeEnvironment.getApplication().getDatabasePath("readify.db").path
+        SQLiteDatabase.openDatabase(file, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("ALTER TABLE documents DROP COLUMN url")
+            it.execSQL("DROP TABLE room_master_table")
+            it.version = 1
+        }
+
+        database = open()
+        store = RoomDocumentStore(database)
+
+        assertEquals(document("a", ReadingPosition(1, "block-1", 4)), store.load("a"))
     }
 
     @Test

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderArticle, type Article } from '../../src/android-reader/article';
+import { capture, type Capture } from '../../src/android-reader/capture';
 import { startReader } from '../../src/android-reader/index';
 import { parseHostMessage } from '../../src/android-reader/protocol';
 import { renderText } from '../../src/android-reader/text-document';
@@ -137,6 +139,127 @@ describe('renderText', () => {
     const { chunks, blocks } = extractPageDocumentFromRoot(document, root, NO_SKIPS);
     const at = blocks[0].spokenText.indexOf('Hello');
     expect(chunks[0].text.slice(at - chunks[0].blockCharOffset).startsWith('Hello')).toBe(true);
+  });
+});
+
+describe('capture', () => {
+  const open = (body: string, head = '') => {
+    document.head.innerHTML = head;
+    document.body.innerHTML = body;
+    return capture(window);
+  };
+  const lines = ({ article }: Capture) =>
+    article.blocks.map((b) => `${b.kind}: ${b.runs.map((r) => r.text).join('')}`);
+  const LONG = 'A sentence that is long enough to count as part of an article, and then a little longer. '.repeat(3).trim();
+
+  afterEach(() => {
+    document.head.innerHTML = '';
+  });
+
+  it('keeps the text, its roles and its emphasis, and leaves out the rest', () => {
+    const result = open(`<nav><p>Menu</p></nav><article><h1>Owls</h1><ul><li><a href="/x">Share</a></li></ul>
+      <p>${LONG}</p><h2>Wings</h2><p>Soft <b>and</b> <a href="/y">quiet <i>wings</i></a>.<script>bad()</script></p>
+      <ol><li>One</li><li><p>Two</p></li></ol><blockquote><p>Hoot</p></blockquote><pre>a\n  b</pre>
+      <figure><figcaption>A caption</figcaption></figure><h2>More</h2><ul><li><a href="/z">Eagles</a></li></ul></article>`);
+    expect(result.article.title).toBe('Owls');
+    expect(lines(result)).toEqual([
+      `p: ${LONG}`,
+      'h2: Wings',
+      'p: Soft and quiet wings.',
+      'ol: One',
+      'ol: Two',
+      'quote: Hoot',
+      'pre: a\n  b',
+    ]);
+    expect(result.article.blocks[2].runs).toEqual([
+      { text: 'Soft ' }, { text: 'and ', strong: true }, { text: 'quiet ' }, { text: 'wings', em: true }, { text: '.' },
+    ]);
+    expect(result.isPreview).toBe(false);
+  });
+
+  it('reads closed sections and leaves the page as it was', () => {
+    const body = `<article><h1>Owls</h1><p>${LONG}</p><button aria-expanded="false" aria-controls="s">Diet</button>
+      <section id="s" hidden style="color: red"><p>Voles and mice.</p></section></article>`;
+    const result = open(body);
+    expect(lines(result)).toContain('p: Voles and mice.');
+    const section = document.getElementById('s')!;
+    expect(section.getAttributeNames().sort()).toEqual(['hidden', 'id', 'style']);
+    expect(section.getAttribute('style')).toBe('color: red');
+  });
+
+  it('takes text parted by line breaks instead of losing it', () => {
+    Object.defineProperty(HTMLElement.prototype, 'innerText', {
+      configurable: true,
+      get: () => `Great work\n\n${LONG}\n\n${LONG} Again.\n\nThanks.`,
+    });
+    try {
+      const result = open(`<div>${LONG}<br><br>${LONG} Again.<br><br><p>Thanks.</p></div>`);
+      expect(lines(result)).toEqual(['p: Great work', `p: ${LONG}`, `p: ${LONG} Again.`, 'p: Thanks.']);
+    } finally {
+      delete (HTMLElement.prototype as any).innerText;
+    }
+  });
+
+  it('prefers the shared title when the only heading is the name of the site', () => {
+    const head = '<meta property="og:title" content="How owls fly"><meta name="author" content="A. Bird">';
+    const result = open(`<h1>My blog</h1><p>Sponsor</p><h2>How owls fly</h2><p>${LONG}</p>`, head);
+    expect(result.article).toMatchObject({ title: 'How owls fly', byline: 'A. Bird' });
+    expect(lines(result)).toEqual([`p: ${LONG}`]);
+  });
+
+  it('knows a page for signing in', () => {
+    expect(open(`<p>${LONG}</p>`).isSignIn).toBe(false);
+    window.history.replaceState(null, '', '/sign-in?redirect=%2Fp%2Fowls');
+    try {
+      expect(open('<p>Welcome back</p>').isSignIn).toBe(true);
+    } finally {
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('notices a preview and where to sign in', () => {
+    const result = open(`<article><h1>Owls</h1><p>${LONG}</p></article><div data-testid="paywall">
+      <a href="https://substack.com/sign-in?redirect=%2Fp%2Fowls">Sign in</a></div>`);
+    expect(result).toMatchObject({
+      isPreview: true,
+      signInUrl: 'https://substack.com/sign-in?redirect=%2Fp%2Fowls',
+    });
+  });
+});
+
+describe('renderArticle', () => {
+  const article: Article = {
+    title: 'Owls',
+    site: 'Birds',
+    byline: 'A. Bird',
+    lang: 'en_US',
+    blocks: [
+      { kind: 'p', runs: [{ text: '<img src=x> ' }, { text: 'bold', strong: true, em: true }] },
+      { kind: 'ul', runs: [{ text: 'One' }] },
+      { kind: 'ul', runs: [{ text: 'Two' }] },
+    ],
+  };
+
+  it('shows text as text, joins lists and reads the title but not the source', () => {
+    const root = renderArticle(document, article);
+    expect(root.innerHTML).toBe(
+      '<h1>Owls</h1><p>&lt;img src=x&gt; <strong><em>bold</em></strong></p><ul><li>One</li><li>Two</li></ul>'
+    );
+    expect(document.querySelector('.source')!.textContent).toBe('Birds, A. Bird');
+    expect(document.documentElement.lang).toBe('en-US');
+    renderArticle(document, { ...article, lang: 'not a language' });
+    expect(document.documentElement.lang).toBe('');
+  });
+
+  it('is loaded and cut into passages like pasted text', () => {
+    const { sent, send } = openReader();
+    const { title: _title, text: _text, ...message } = loadText('');
+    send({ ...message, type: 'load-article', article });
+    expect(sent.at(-1)).toMatchObject({ type: 'document', documentId: 'd1' });
+    expect(sent.at(-1).chunks[0].text).toBe('Owls');
+    const before = sent.length;
+    send({ ...message, type: 'load-article', article: { ...article, blocks: [{ kind: 'script', runs: [] }] } });
+    expect(sent).toHaveLength(before);
   });
 });
 

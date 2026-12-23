@@ -74,6 +74,7 @@ fun ReaderScreen(model: ReadifyViewModel) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             ActionIcon(Icons.Back, "New text") { model.show(Screen.PASTE) }
             Spacer(Modifier.weight(1f))
+            ui.open?.url?.let { url -> ActionIcon(Icons.Web, "Open web page") { model.openPage(url) } }
             ActionIcon(Icons.Settings, "Settings") { model.show(Screen.SETTINGS) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {

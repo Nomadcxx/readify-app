@@ -1,8 +1,8 @@
 # Readify for Android
 
-Paste text into the app and listen to it, with the current sentence and word highlighted. It needs Android 10 or later.
+Paste a link or text into the app and listen to it, with the current sentence and word highlighted. It needs Android 10 or later.
 
-This is an early version. It reads pasted text only: links, shared pages and PDFs are not supported yet.
+This is an early version. It reads web articles and text. PDFs are not supported yet.
 
 ## Build and install
 
@@ -18,6 +18,22 @@ export JAVA_HOME=/path/to/jdk-17 ANDROID_HOME=/path/to/android-sdk
 The build also compiles the reader page from `src/android-reader`, so a change there needs no extra step.
 
 `./gradlew testDebugUnitTest` runs the unit tests. `./gradlew connectedDebugAndroidTest` runs the tests on the connected phone. It then **uninstalls Readify from that phone, with its saved text, settings and keys**.
+
+## Listen to a web article
+
+1. Paste the article's link and press **Open page**. Or share the link from your browser or the Substack app and pick Readify.
+2. Close any cookie banner. The card at the bottom shows the title and listening time of what Readify found.
+3. Press **Listen**.
+
+Opening an article you have already started goes on from where you stopped, unless its text has changed.
+
+You can also select text in another app and choose **Listen with Readify**. Shared or selected text waits in the app until you press Listen.
+
+### Substack and other subscriptions
+
+If only a preview is free, Readify says so and offers to sign in. You can also sign in to Substack from Settings, under Websites. You sign in on the site's own page and stay signed in until you press **Sign out of all**.
+
+If Substack emails you a sign-in link, copy it and paste it into Readify. Opened in another browser, it signs in that browser instead.
 
 ## Choose a voice
 
@@ -43,4 +59,4 @@ For a server at home, enter its address, such as `http://192.168.1.20:8880/v1`. 
 
 ## Privacy
 
-There is no Readify account, server or analytics. The provider you choose receives the text you play. Your text, position and audio stay on the phone and are left out of Android backups. API keys are encrypted with a key held in Android's keystore.
+There is no Readify account, server or analytics. Articles are picked out of the page on the phone, and web pages have no access to your keys or saved text. Pages open over `https://` only. The provider you choose receives the text you play. Your text, position and audio stay on the phone and are left out of Android backups. API keys are encrypted with a key held in Android's keystore.

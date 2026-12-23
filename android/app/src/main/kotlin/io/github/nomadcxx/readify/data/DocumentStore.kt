@@ -11,6 +11,8 @@ data class StoredDocument(
     val text: String,
     val chunks: List<SpeechChunk>,
     val position: ReadingPosition?,
+    /** Where an article came from. Then [text] is an `Article` as JSON, and otherwise what the user pasted. */
+    val url: String? = null,
 )
 
 interface DocumentStore {
@@ -21,6 +23,9 @@ interface DocumentStore {
 
     /** The document most recently saved or read. */
     suspend fun latest(): StoredDocument?
+
+    /** The last article saved from that address. */
+    suspend fun findByUrl(url: String): StoredDocument?
 
     /** Does nothing if the document is not stored. */
     suspend fun savePosition(id: String, position: ReadingPosition)
@@ -37,6 +42,7 @@ class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
             positionBlock = document.position?.blockId,
             positionChar = document.position?.charInBlock,
             lastUsed = 0,
+            url = document.url,
         ),
         parts(document.text).mapIndexed { i, text -> TextRow(document.id, i, text) },
         document.chunks.map {
@@ -65,10 +71,13 @@ class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
             } else {
                 null
             },
+            url = row.url,
         )
     }
 
     override suspend fun latest(): StoredDocument? = documents.latestId()?.let { load(it) }
+
+    override suspend fun findByUrl(url: String): StoredDocument? = documents.idOf(url)?.let { load(it) }
 
     override suspend fun savePosition(id: String, position: ReadingPosition) =
         documents.setPosition(id, position.chunkIndex, position.blockId, position.charInBlock)

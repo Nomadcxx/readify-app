@@ -32,17 +32,53 @@
         line-height: 1.62;
         overflow-wrap: anywhere;
       }
-      h1 {
-        font-size: 1.5rem;
-        line-height: 1.3;
-      }
-      h1:empty {
+      h1:empty,
+      .source:empty {
         display: none;
       }
       p {
         margin: 0 0 1.1em;
         white-space: pre-wrap;
       }
+      .source {
+        margin-bottom: 0.6rem;
+        font-family: system-ui, sans-serif;
+        font-size: 0.875rem;
+        opacity: 0.65;
+      }
+      article > * {
+        margin: 0 0 1.1em;
+      }
+      article h2,
+      article h3 {
+        margin: 1.6em 0 0.5em;
+        font-size: 1.3rem;
+        font-weight: 650;
+        line-height: 1.3;
+      }
+      article h3 {
+        font-size: 1.1rem;
+      }
+      ul,
+      ol {
+        padding-left: 1.4em;
+      }
+      li {
+        margin-bottom: 0.45em;
+      }
+      blockquote {
+        margin-left: 0;
+        padding-left: 1em;
+        border-left: 3px solid #6366f1;
+      }
+      pre {
+        padding: 0.9em 1em;
+        border-radius: 12px;
+        background: rgb(127 127 127 / 14%);
+        font-size: 0.85em;
+        white-space: pre-wrap;
+      }
+      h1,
       .headline {
         font-size: 1.7rem;
         font-weight: 650;

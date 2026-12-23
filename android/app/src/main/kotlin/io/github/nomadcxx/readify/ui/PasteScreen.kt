@@ -1,10 +1,6 @@
 package io.github.nomadcxx.readify.ui
 
-import android.Manifest
 import android.content.ClipboardManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -41,14 +37,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.nomadcxx.readify.R
 import io.github.nomadcxx.readify.playback.PlaybackState
+import io.github.nomadcxx.readify.web.pageLink
 
 @Composable
 fun PasteScreen(model: ReadifyViewModel) {
     val ui by model.ui.collectAsState()
     val draft by model.draft.collectAsState()
     val playback by model.playback.collectAsState()
-    // Playback works without it. Only the notification needs it, so the answer doesn't matter here.
-    val askForNotifications = rememberLauncherForActivityResult(RequestPermission()) { }
+    val link = remember(draft) { pageLink(draft) }
+    val askForNotifications = rememberNotificationRequest()
 
     Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = 16.dp), Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -56,21 +53,23 @@ fun PasteScreen(model: ReadifyViewModel) {
             ActionIcon(Icons.Settings, "Settings") { model.show(Screen.SETTINGS) }
         }
         if (playback.documentId != null && ui.open != null) ContinueCard(playback) { model.show(Screen.READER) }
-        DraftCard(draft, playback.speed, model::setDraft, Modifier.weight(1f))
+        // A pasted link has nothing to check or change, so it opens at once.
+        val paste = { text: String -> if (pageLink(text) != null) model.listen(text) else model.setDraft(text) }
+        DraftCard(draft, link, playback.speed, model::setDraft, paste, Modifier.weight(1f))
         ui.pasteProblem?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
         }
         MainButton(
             onClick = {
-                if (Build.VERSION.SDK_INT >= 33) askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                if (link == null) askForNotifications()
                 model.listen(draft)
             },
             modifier = Modifier.fillMaxWidth(),
             enabled = draft.isNotBlank(),
         ) {
-            Icon(Icons.Play, null, Modifier.size(18.dp))
+            Icon(if (link == null) Icons.Play else Icons.Web, null, Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
-            Text("Listen")
+            Text(if (link == null) "Listen" else "Open page")
         }
     }
 }
@@ -96,7 +95,14 @@ private fun ContinueCard(playback: PlaybackState, onClick: () -> Unit) = Surface
 }
 
 @Composable
-private fun DraftCard(draft: String, speed: Float, onChange: (String) -> Unit, modifier: Modifier) {
+private fun DraftCard(
+    draft: String,
+    link: String?,
+    speed: Float,
+    onChange: (String) -> Unit,
+    onPaste: (String) -> Unit,
+    modifier: Modifier,
+) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     Surface(modifier.fillMaxWidth(), MaterialTheme.shapes.large, border = BorderStroke(1.dp, colors.outlineVariant)) {
@@ -104,12 +110,12 @@ private fun DraftCard(draft: String, speed: Float, onChange: (String) -> Unit, m
             BasicTextField(
                 value = draft,
                 onValueChange = onChange,
-                modifier = Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = "Text to listen to" },
+                modifier = Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = "Link or text to listen to" },
                 textStyle = readingStyle().copy(color = colors.onSurface),
                 cursorBrush = SolidColor(colors.onPrimaryContainer),
                 decorationBox = { field ->
                     Box {
-                        if (draft.isEmpty()) Text("Type or paste something to hear it read aloud.", color = colors.onSurfaceVariant, style = readingStyle())
+                        if (draft.isEmpty()) Text("Paste a link to an article, or any text, to hear it read aloud.", color = colors.onSurfaceVariant, style = readingStyle())
                         field()
                     }
                 },
@@ -119,7 +125,7 @@ private fun DraftCard(draft: String, speed: Float, onChange: (String) -> Unit, m
                     FilledTonalButton(
                         onClick = {
                             val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
-                            clip?.getItemAt(0)?.coerceToText(context)?.let { onChange(it.toString()) }
+                            clip?.getItemAt(0)?.coerceToText(context)?.let { onPaste(it.toString()) }
                         },
                         modifier = Modifier.padding(bottom = 8.dp),
                     ) {
@@ -130,7 +136,8 @@ private fun DraftCard(draft: String, speed: Float, onChange: (String) -> Unit, m
                 } else {
                     val words = remember(draft) { Regex("\\S+").findAll(draft).count() }
                     Text(
-                        "${format(words)} ${if (words == 1) "word" else "words"}, about ${listeningTime(draft.length, speed)}",
+                        link?.let { "Article on ${siteOf(it)}" }
+                            ?: "${format(words)} ${if (words == 1) "word" else "words"}, about ${listeningTime(draft.length, speed)}",
                         color = colors.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )

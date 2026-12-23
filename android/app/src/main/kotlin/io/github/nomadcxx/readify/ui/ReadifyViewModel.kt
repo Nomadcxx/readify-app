@@ -13,11 +13,16 @@ import io.github.nomadcxx.readify.net.EndpointVerdict
 import io.github.nomadcxx.readify.net.isLocalNetworkGranted
 import io.github.nomadcxx.readify.playback.PlaybackState
 import io.github.nomadcxx.readify.playback.PlaybackStatus
+import io.github.nomadcxx.readify.reader.Article
 import io.github.nomadcxx.readify.reader.HostMessage
 import io.github.nomadcxx.readify.reader.ReaderHost
 import io.github.nomadcxx.readify.reader.ReaderMessage
 import io.github.nomadcxx.readify.tts.ProviderException.Kind
 import io.github.nomadcxx.readify.tts.VoiceInfo
+import io.github.nomadcxx.readify.web.PageCapture
+import io.github.nomadcxx.readify.web.pageAddress
+import io.github.nomadcxx.readify.web.pageLink
+import io.github.nomadcxx.readify.web.sharedPageLink
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
@@ -27,16 +32,28 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 
-enum class Screen { PASTE, READER, SETTINGS }
+enum class Screen { PASTE, READER, BROWSER, SETTINGS }
 
 /** What the reader page shows. [isNew] until the page has cut it into passages and it is saved. */
-data class OpenText(val id: String, val title: String, val text: String, val isNew: Boolean)
+data class OpenText(
+    val id: String,
+    val title: String,
+    val text: String,
+    val isNew: Boolean,
+    /** Set for an article from the web, whose [text] is an [Article] as JSON. */
+    val url: String? = null,
+)
 
 data class UiState(
     val screen: Screen = Screen.PASTE,
     val open: OpenText? = null,
     val following: Boolean = true,
+    /** The web page being shown, and where closing it leads. */
+    val pageUrl: String = "",
+    val pageRequest: Int = 0,
+    val beforePage: Screen = Screen.PASTE,
     /** Shown on the paste screen. */
     val pasteProblem: String? = null,
     /** Asks before spending on a long document. */
@@ -83,7 +100,8 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
             engine.open(document.id)
             mutableUi.update {
                 if (it.open != null) it
-                else it.copy(Screen.READER, OpenText(document.id, document.title, document.text, isNew = false))
+                // The app may have been opened to show a page.
+                else it.copy(if (it.screen == Screen.PASTE) Screen.READER else it.screen, document.toOpenText())
             }
         }
     }
@@ -96,10 +114,7 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun listen(text: String) {
-        if (LINK.matches(text.trim())) {
-            mutableUi.update { it.copy(pasteProblem = "Readify can't open links yet. Paste the article's text instead.") }
-            return
-        }
+        pageLink(text)?.let { return openPage(it) }
         val title = text.trim().lineSequence().first().take(TITLE_CHARS)
         mutableUi.update {
             it.copy(
@@ -110,16 +125,64 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun loadText(open: OpenText) =
-        // The first line is on the page already, so it is not repeated as a heading.
-        HostMessage.LoadText(open.id, title = "", open.text, settings.value.highlight)
+    fun openPage(url: String) = mutableUi.update {
+        it.copy(
+            screen = Screen.BROWSER,
+            pageUrl = url,
+            pageRequest = it.pageRequest + 1,
+            beforePage = if (it.screen == Screen.BROWSER) it.beforePage else it.screen,
+            pasteProblem = null,
+        )
+    }
+
+    /** Remembered so that turning the phone does not go back to the first page. */
+    fun visited(url: String) = mutableUi.update { it.copy(pageUrl = url) }
+
+    /** Another app sent this. Nothing is read, or paid for, before the user presses Listen. */
+    fun share(text: String) {
+        val link = sharedPageLink(text)
+        if (link != null) return openPage(link)
+        show(Screen.PASTE)
+        if (text.isBlank()) mutableUi.update { it.copy(pasteProblem = NOTHING_TO_READ) } else setDraft(text)
+    }
+
+    fun listenTo(page: PageCapture) {
+        val text = Json.encodeToString(page.article)
+        val title = page.article.title.ifBlank { page.article.site }
+        // The page itself says this, and it is opened again later.
+        val url = pageAddress(page.url) ?: ui.value.pageUrl
+        viewModelScope.launch {
+            val known = app.documents.findByUrl(url)?.takeIf { it.text == text }
+            if (known == null) {
+                mutableUi.update {
+                    it.copy(screen = Screen.READER, open = OpenText(UUID.randomUUID().toString(), title, text, isNew = true, url))
+                }
+            } else {
+                engine.setVoice(app.voice())
+                engine.open(known.id)
+                mutableUi.update { it.copy(screen = Screen.READER, open = known.toOpenText()) }
+                play()
+            }
+            setDraft("")
+        }
+    }
+
+    private fun StoredDocument.toOpenText() = OpenText(id, title, text, isNew = false, url)
+
+    fun load(open: OpenText): HostMessage =
+        if (open.url == null) {
+            // The first line is on the page already, so it is not repeated as a heading.
+            HostMessage.LoadText(open.id, title = "", open.text, settings.value.highlight)
+        } else {
+            HostMessage.LoadArticle(open.id, Json.decodeFromString<Article>(open.text), settings.value.highlight)
+        }
 
     fun onMessage(message: ReaderMessage, host: ReaderHost) {
         val open = ui.value.open
         when (message) {
-            ReaderMessage.Ready -> open?.let { host.send(loadText(it)) }
+            ReaderMessage.Ready -> open?.let { host.send(load(it)) }
             is ReaderMessage.Document -> if (message.documentId == open?.id) onDocument(open, message, host)
-            is ReaderMessage.Empty -> if (message.documentId == open?.id) giveUp("There's no readable text in that.")
+            is ReaderMessage.Empty -> if (message.documentId == open?.id) giveUp(NOTHING_TO_READ)
             is ReaderMessage.Failed ->
                 if (message.documentId == open?.id) giveUp("Readify couldn't prepare that text. Please try again.")
             is ReaderMessage.Tap -> if (message.documentId == playback.value.documentId) {
@@ -137,7 +200,7 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         mutableUi.update { it.copy(open = open.copy(isNew = false)) }
         setDraft("")
         viewModelScope.launch {
-            app.documents.save(StoredDocument(open.id, open.title, open.text, message.chunks, null))
+            app.documents.save(StoredDocument(open.id, open.title, open.text, message.chunks, null, open.url))
             engine.setVoice(app.voice())
             engine.open(open.id)
             play()
@@ -264,7 +327,7 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
 
     private companion object {
         const val TITLE_CHARS = 60
-        val LINK = Regex("https?://\\S+", RegexOption.IGNORE_CASE)
+        const val NOTHING_TO_READ = "There's no readable text in that."
     }
 }
 

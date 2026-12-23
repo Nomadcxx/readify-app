@@ -4,6 +4,7 @@ import type {
   SkipRules,
   SpeechChunk,
 } from '../shared/types';
+import { isBlockKind, type Article, type ArticleBlock, type TextRun } from './article';
 
 export type HostMessage =
   | {
@@ -11,6 +12,13 @@ export type HostMessage =
       documentId: string;
       title: string;
       text: string;
+      skipRules: SkipRules;
+      highlight: HighlightSettings;
+    }
+  | {
+      type: 'load-article';
+      documentId: string;
+      article: Article;
       skipRules: SkipRules;
       highlight: HighlightSettings;
     }
@@ -31,6 +39,7 @@ type Check = (value: unknown) => boolean;
 const isString: Check = (value) => typeof value === 'string';
 const isNumber: Check = (value) => Number.isFinite(value);
 const isBoolean: Check = (value) => typeof value === 'boolean';
+const optionalBoolean: Check = (value) => value === undefined || isBoolean(value);
 const optionalNumber: Check = (value) => value === undefined || isNumber(value);
 
 /** An object whose every listed field passes its check. */
@@ -76,11 +85,35 @@ const isPosition = shape<ActiveSyncPosition>({
   pageNumber: optionalNumber,
 });
 
+const listOf =
+  (check: Check): Check =>
+  (value) =>
+    Array.isArray(value) && value.every(check);
+
+const isArticle = shape<Article>({
+  title: isString,
+  site: isString,
+  byline: isString,
+  lang: isString,
+  blocks: listOf(
+    shape<ArticleBlock>({
+      kind: isBlockKind,
+      runs: listOf(shape<TextRun>({ text: isString, strong: optionalBoolean, em: optionalBoolean })),
+    })
+  ),
+});
+
 const HOST_MESSAGES: Record<HostMessage['type'], Check> = {
   'load-text': shape({
     documentId: isString,
     title: isString,
     text: isString,
+    skipRules: isSkipRules,
+    highlight: isHighlightSettings,
+  }),
+  'load-article': shape({
+    documentId: isString,
+    article: isArticle,
     skipRules: isSkipRules,
     highlight: isHighlightSettings,
   }),

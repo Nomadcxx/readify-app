@@ -11,6 +11,9 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
 
 /** [lastUsed] is a counter rather than a time, so changing the phone's clock cannot reorder documents. */
 @Entity(tableName = "documents")
@@ -21,6 +24,7 @@ data class DocumentRow(
     val positionBlock: String?,
     val positionChar: Int?,
     val lastUsed: Long,
+    val url: String? = null,
 )
 
 /** The text in pieces, because Android cannot read a row over about 2 MB. */
@@ -109,6 +113,9 @@ interface DocumentDao {
     @Query("SELECT id FROM documents ORDER BY lastUsed DESC LIMIT 1")
     suspend fun latestId(): String?
 
+    @Query("SELECT id FROM documents WHERE url = :url ORDER BY lastUsed DESC LIMIT 1")
+    suspend fun idOf(url: String): String?
+
     @Query("SELECT text FROM document_text WHERE documentId = :id ORDER BY part")
     suspend fun text(id: String): List<String>
 
@@ -150,7 +157,7 @@ data class AudioSize(val keyHash: String, val byteLength: Long)
 
 @Database(
     entities = [DocumentRow::class, TextRow::class, PassageRow::class, AudioRow::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class ReadifyDatabase : RoomDatabase() {
@@ -160,6 +167,12 @@ abstract class ReadifyDatabase : RoomDatabase() {
 
     companion object {
         fun open(context: Context): ReadifyDatabase =
-            Room.databaseBuilder(context, ReadifyDatabase::class.java, "readify.db").build()
+            Room.databaseBuilder(context, ReadifyDatabase::class.java, "readify.db")
+                .addMigrations(AddUrl)
+                .build()
+
+        private val AddUrl = object : Migration(1, 2) {
+            override fun migrate(connection: SQLiteConnection) = connection.execSQL("ALTER TABLE documents ADD COLUMN url TEXT")
+        }
     }
 }

@@ -17,7 +17,8 @@
     </queries>
 
     <!-- Users enter their own server addresses, so plain HTTP cannot be limited here.
-         EndpointPolicy refuses it for anything outside the phone and private networks. -->
+         EndpointPolicy refuses it for anything outside the phone and private networks,
+         and BrowserHost opens web pages over HTTPS only. -->
     <application
         android:name=".ReadifyApp"
         android:allowBackup="false"
@@ -35,6 +36,17 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- In the menu that appears over selected text. -->
+            <intent-filter android:label="Listen with Readify">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
 

@@ -1,5 +1,9 @@
 package io.github.nomadcxx.readify.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -28,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
 import io.github.nomadcxx.readify.data.VoiceSettings
 import io.github.nomadcxx.readify.model.ProviderId
 import java.text.NumberFormat
@@ -55,7 +60,7 @@ fun VoiceAvatar(name: String, size: Dp = 44.dp) = Box(
 fun ReadingProgress(fraction: Float, modifier: Modifier = Modifier) {
     val shown by animateFloatAsState(fraction, label = "progress")
     Box(
-        modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
+        Modifier.height(4.dp).then(modifier).fillMaxWidth().clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .clearAndSetSemantics { }, // The passage number beside it says the same.
     ) {
         Box(Modifier.fillMaxWidth(shown.coerceIn(0f, 1f)).fillMaxHeight().clip(CircleShape).background(BrandGradient))
@@ -63,6 +68,16 @@ fun ReadingProgress(fraction: Float, modifier: Modifier = Modifier) {
 }
 
 fun format(number: Int): String = NumberFormat.getIntegerInstance().format(number)
+
+/** Playback works without it. Only the notification needs it, so the answer doesn't matter here. */
+@Composable
+fun rememberNotificationRequest(): () -> Unit {
+    val launcher = rememberLauncherForActivityResult(RequestPermission()) { }
+    return { if (Build.VERSION.SDK_INT >= 33) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+}
+
+/** What people call a site: its address without `www`. */
+fun siteOf(url: String): String = url.toUri().host.orEmpty().removePrefix("www.")
 
 /** At 900 characters a minute, as in the extension. */
 fun listeningTime(chars: Int, speed: Float): String {

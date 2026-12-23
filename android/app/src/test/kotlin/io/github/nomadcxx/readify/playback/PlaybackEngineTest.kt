@@ -54,6 +54,8 @@ class PlaybackEngineTest {
 
         override suspend fun latest() = documents.values.lastOrNull()
 
+        override suspend fun findByUrl(url: String) = documents.values.find { it.url == url }
+
         override suspend fun savePosition(id: String, position: ReadingPosition) {
             saved += position
             documents[id] = documents.getValue(id).copy(position = position)
