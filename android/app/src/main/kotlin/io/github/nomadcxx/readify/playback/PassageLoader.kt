@@ -63,10 +63,20 @@ class PassageLoader(private val cache: AudioCache, private val scope: CoroutineS
         return request.await().getOrThrow()
     }
 
+    /** Reading has moved to [index]: cancels requests, and drops audio, that are no longer near it. */
+    fun moveTo(index: Int) {
+        val stale = synchronized(lock) {
+            val session = session ?: return
+            session.loaded.keys.retainAll(index - 1..index + PREFETCH_PASSAGES)
+            session.running.filterKeys { it !in index..index + PREFETCH_PASSAGES }
+                .onEach { session.running.remove(it.key) }.values
+        }
+        stale.forEach { it.cancel() }
+    }
+
     /** Failures are dropped: [load] tries again if the passage is needed. */
     fun prefetchAfter(index: Int): Unit = synchronized(lock) {
         val session = session ?: return
-        session.loaded.keys.retainAll(index - 1..index + PREFETCH_PASSAGES)
         for (next in index + 1..minOf(index + PREFETCH_PASSAGES, session.chunks.lastIndex)) {
             if (next !in session.loaded) start(session, next)
         }
@@ -87,6 +97,8 @@ class PassageLoader(private val cache: AudioCache, private val scope: CoroutineS
                     Result.failure(e)
                 }
                 synchronized(lock) {
+                    // A cancelled request may have been replaced already.
+                    ensureActive()
                     session.running.remove(index)
                     result.onSuccess { session.loaded[index] = it }
                 }

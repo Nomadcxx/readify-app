@@ -247,14 +247,29 @@ class PassageLoaderTest {
     }
 
     @Test
-    fun audioFarFromTheCurrentPassageIsDropped() = runTest {
+    fun movingDropsAudioThatIsNoLongerNear() = runTest {
         val loader = loader(FakeProvider())
         loader.load(0)
 
-        loader.prefetchAfter(1)
+        loader.moveTo(1)
         assertNotNull("one behind stays for quick rewinding", loader.loaded(0))
-        loader.prefetchAfter(5)
+        loader.moveTo(5)
 
         assertNull(loader.loaded(0))
+    }
+
+    @Test
+    fun movingKeepsNearbyRequestsAndCancelsTheRest() = runTest {
+        val provider = FakeProvider { delay(10) }
+        val loader = loader(provider)
+        loader.prefetchAfter(0)
+        runCurrent()
+
+        loader.moveTo(2)
+        loader.load(2)
+        runCurrent()
+
+        assertEquals(listOf("Passage 1.", "Passage 2."), provider.texts())
+        assertNull(loader.loaded(1))
     }
 }

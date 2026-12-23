@@ -82,7 +82,10 @@ androidComponents {
 }
 
 dependencies {
+    implementation(libs.coroutines.android)
     implementation(libs.coroutines.core)
+    implementation(libs.media3.exoplayer)
+    implementation(libs.media3.session)
     implementation(libs.okhttp)
     implementation(libs.room.runtime)
     implementation(libs.serialization.json)
@@ -90,6 +93,7 @@ dependencies {
 
     testImplementation(libs.coroutines.test)
     testImplementation(libs.junit)
+    testImplementation(libs.media3.test.utils)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
 
