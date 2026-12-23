@@ -7,6 +7,7 @@ import androidx.annotation.VisibleForTesting
 import io.github.nomadcxx.readify.data.DocumentStore
 import io.github.nomadcxx.readify.data.FileAudioCache
 import io.github.nomadcxx.readify.data.KeystoreSecretStore
+import io.github.nomadcxx.readify.data.PdfFiles
 import io.github.nomadcxx.readify.data.ReadifyDatabase
 import io.github.nomadcxx.readify.data.RoomDocumentStore
 import io.github.nomadcxx.readify.data.SecretStore
@@ -29,7 +30,8 @@ import java.net.InetAddress
 class ReadifyApp : Application() {
     private val database by lazy { ReadifyDatabase.open(this) }
 
-    val documents: DocumentStore by lazy { RoomDocumentStore(database) }
+    val documents: DocumentStore by lazy { RoomDocumentStore(database, pdfs) }
+    val pdfs by lazy { PdfFiles(File(filesDir, "pdfs")) }
     val audioCache by lazy { FileAudioCache(database, File(cacheDir, "audio")) }
     val secrets: SecretStore by lazy { KeystoreSecretStore(this) }
     val settings by lazy { SettingsStore(this) }

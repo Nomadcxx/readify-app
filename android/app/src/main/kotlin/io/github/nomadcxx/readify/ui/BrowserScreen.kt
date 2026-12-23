@@ -71,7 +71,7 @@ fun BrowserScreen(model: ReadifyViewModel, onClose: () -> Unit) {
 private fun Browser(model: ReadifyViewModel, startUrl: String, onClose: () -> Unit, onRebuild: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val host = remember { BrowserHost(context, startUrl, model.settings.value.blockAds) }
+    val host = remember { BrowserHost(context, startUrl, model.settings.value.blockAds, model::downloadPdf) }
     val page by host.state.collectAsState()
     val ui by model.ui.collectAsState()
     val isCovered = ui.isPageCovered

@@ -22,13 +22,29 @@ export type HostMessage =
       skipRules: SkipRules;
       highlight: HighlightSettings;
     }
+  | {
+      type: 'load-pdf';
+      documentId: string;
+      /** Where the app serves the file, on this page's own origin. */
+      path: string;
+      skipRules: SkipRules;
+      highlight: HighlightSettings;
+    }
   | { type: 'sync'; documentId: string; position: ActiveSyncPosition }
   | { type: 'clear' }
   | { type: 'resume-follow' };
 
 export type ReaderMessage =
   | { type: 'ready' }
-  | { type: 'document'; documentId: string; chunks: SpeechChunk[]; totalChars: number }
+  | {
+      type: 'document';
+      documentId: string;
+      chunks: SpeechChunk[];
+      totalChars: number;
+      /** Only for a PDF. */
+      title?: string;
+      silentPages?: number;
+    }
   | { type: 'empty'; documentId: string }
   | { type: 'failed'; documentId: string; reason: string }
   | { type: 'tap'; documentId: string; blockId: string; charInBlock: number }
@@ -114,6 +130,12 @@ const HOST_MESSAGES: Record<HostMessage['type'], Check> = {
   'load-article': shape({
     documentId: isString,
     article: isArticle,
+    skipRules: isSkipRules,
+    highlight: isHighlightSettings,
+  }),
+  'load-pdf': shape({
+    documentId: isString,
+    path: (value) => typeof value === 'string' && /^\/pdfs\/[\w-]+\.pdf$/.test(value),
     skipRules: isSkipRules,
     highlight: isHighlightSettings,
   }),

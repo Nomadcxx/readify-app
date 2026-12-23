@@ -1,19 +1,24 @@
 import type { SkipRules } from '../../shared/types';
 
-export interface CharAnchor {
-  node: Text;
+/** A DOM text node, or anything else that holds text. */
+export interface TextSource {
+  nodeValue: string | null;
+}
+
+export interface CharAnchor<T extends TextSource = Text> {
+  node: T;
   offset: number;
 }
 
-export interface SpokenTextMap {
+export interface SpokenTextMap<T extends TextSource = Text> {
   spokenText: string;
   /** Parallel to spokenText: anchors[i] maps spokenText[i] -> live DOM Text node + offset */
-  anchors: CharAnchor[];
+  anchors: CharAnchor<T>[];
 }
 
-interface RawCharEntry {
+interface RawCharEntry<T> {
   ch: string;
-  node: Text;
+  node: T;
   offset: number;
 }
 
@@ -26,11 +31,11 @@ const PARENS_REGEX = /\([^()]{1,180}\)/g;
  * maintaining a lossless character-to-DOM-node anchor array, even after
  * applying skip rules (citations, URLs, parentheticals).
  */
-export function buildSpokenTextMap(
-  textNodes: Text[],
+export function buildSpokenTextMap<T extends TextSource = Text>(
+  textNodes: T[],
   skipRules: SkipRules
-): SpokenTextMap {
-  const normalized: RawCharEntry[] = [];
+): SpokenTextMap<T> {
+  const normalized: RawCharEntry<T>[] = [];
   let prevWasSpace = true;
 
   for (const node of textNodes) {
@@ -92,7 +97,7 @@ export function buildSpokenTextMap(
 
   // Rebuild spokenText + anchors, collapsing any double spaces introduced by removals
   const outChars: string[] = [];
-  const outAnchors: CharAnchor[] = [];
+  const outAnchors: CharAnchor<T>[] = [];
   let lastSpace = true;
 
   for (let i = 0; i < normalized.length; i++) {
@@ -110,7 +115,7 @@ export function buildSpokenTextMap(
 
   // Remove space immediately before sentence punctuation if stripping left "word ."
   const finalChars: string[] = [];
-  const finalAnchors: CharAnchor[] = [];
+  const finalAnchors: CharAnchor<T>[] = [];
   for (let i = 0; i < outChars.length; i++) {
     if (
       outChars[i] === ' ' &&

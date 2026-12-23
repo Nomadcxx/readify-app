@@ -34,6 +34,8 @@ data class DocumentRow(
     val queuePlace: Long? = null,
     /** Hidden while the user can still undo, then deleted. */
     @ColumnInfo(defaultValue = "0") val isRemoved: Boolean = false,
+    /** The file itself is in [PdfFiles], and there is no text. */
+    @ColumnInfo(defaultValue = "0") val isPdf: Boolean = false,
 )
 
 /** The text in pieces, because Android cannot read a row over about 2 MB. */
@@ -144,6 +146,12 @@ interface DocumentDao {
     @Query("UPDATE documents SET isRemoved = :isRemoved WHERE id = :id")
     suspend fun setRemoved(id: String, isRemoved: Boolean)
 
+    @Query("SELECT id FROM documents WHERE isRemoved = 1 AND id = IFNULL(:id, id)")
+    suspend fun removedIds(id: String?): List<String>
+
+    @Query("SELECT id FROM documents")
+    suspend fun ids(): List<String>
+
     @Query("DELETE FROM documents WHERE isRemoved = 1 AND id = IFNULL(:id, id)")
     suspend fun deleteRemoved(id: String?)
 
@@ -197,7 +205,7 @@ data class AudioSize(val keyHash: String, val byteLength: Long)
 
 @Database(
     entities = [DocumentRow::class, TextRow::class, PassageRow::class, AudioRow::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class ReadifyDatabase : RoomDatabase() {
@@ -208,11 +216,16 @@ abstract class ReadifyDatabase : RoomDatabase() {
     companion object {
         fun open(context: Context): ReadifyDatabase =
             Room.databaseBuilder(context, ReadifyDatabase::class.java, "readify.db")
-                .addMigrations(AddUrl, AddLibrary)
+                .addMigrations(AddUrl, AddLibrary, AddPdf)
                 .build()
 
         private val AddUrl = object : Migration(1, 2) {
             override fun migrate(connection: SQLiteConnection) = connection.execSQL("ALTER TABLE documents ADD COLUMN url TEXT")
+        }
+
+        private val AddPdf = object : Migration(3, 4) {
+            override fun migrate(connection: SQLiteConnection) =
+                connection.execSQL("ALTER TABLE documents ADD COLUMN isPdf INTEGER NOT NULL DEFAULT 0")
         }
 
         private val AddLibrary = object : Migration(2, 3) {

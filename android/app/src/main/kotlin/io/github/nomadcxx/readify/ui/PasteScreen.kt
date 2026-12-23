@@ -51,7 +51,7 @@ fun PasteScreen(model: ReadifyViewModel) {
         }
         // A pasted link has nothing to check or change, so it opens at once.
         val paste = { text: String -> if (pageLink(text) != null) model.listen(text) else model.setDraft(text) }
-        DraftCard(draft, link, playback.speed, model::setDraft, paste, Modifier.weight(1f))
+        DraftCard(model, draft, link, playback.speed, model::setDraft, paste, Modifier.weight(1f))
         ui.pasteProblem?.let {
             Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
         }
@@ -72,6 +72,7 @@ fun PasteScreen(model: ReadifyViewModel) {
 
 @Composable
 private fun DraftCard(
+    model: ReadifyViewModel,
     draft: String,
     link: String?,
     speed: Float,
@@ -105,6 +106,11 @@ private fun DraftCard(
                         Icon(Icons.Paste, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Paste")
+                    }
+                    FilledTonalButton(rememberPdfPicker(model), Modifier.padding(bottom = 8.dp)) {
+                        Icon(Icons.Pdf, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Open a PDF")
                     }
                 } else {
                     val words = remember(draft) { Regex("\\S+").findAll(draft).count() }

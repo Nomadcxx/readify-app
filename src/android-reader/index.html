@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'"
+      content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Readify</title>
@@ -85,6 +85,35 @@
         line-height: 1.22;
         letter-spacing: -0.01em;
         text-wrap: balance;
+      }
+      body:has(.pdf) {
+        max-width: none;
+        padding: 0 0 45vh;
+      }
+      .pdf section {
+        position: relative;
+        max-width: 60rem;
+        margin: 0 auto 0.5rem;
+        background: #fff;
+        box-shadow: 0 0 0 1px rgb(127 127 127 / 25%);
+      }
+      .pdf canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      .marks {
+        position: absolute;
+        inset: 0;
+        mix-blend-mode: multiply;
+      }
+      .marks > * {
+        position: absolute;
+        border-radius: 2px;
+        background: var(--sentence);
+      }
+      .marks > .word {
+        background: var(--word);
       }
       @media (prefers-color-scheme: dark) {
         html,

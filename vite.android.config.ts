@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { build, defineConfig, type Plugin } from 'vite';
 
@@ -22,11 +23,27 @@ function captureScript(): Plugin {
   };
 }
 
+/** What pdf.js needs for fonts, characters and pictures that a file does not bring itself. */
+function pdfResources(): Plugin {
+  return {
+    name: 'readify-pdf-resources',
+    generateBundle() {
+      for (const folder of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+        const from = resolve(__dirname, 'node_modules/pdfjs-dist', folder);
+        for (const name of readdirSync(from)) {
+          this.emitFile({ type: 'asset', fileName: `pdf/${folder}/${name}`, source: readFileSync(resolve(from, name)) });
+        }
+      }
+    },
+  };
+}
+
 /** The reader page that the Android app serves to its WebView. */
 export default defineConfig({
   root: resolve(__dirname, 'src/android-reader'),
   base: '',
-  plugins: [captureScript()],
+  plugins: [captureScript(), pdfResources()],
+  worker: { format: 'es' },
   build: {
     outDir: resolve(__dirname, 'android/app/build/generated/reader'),
     emptyOutDir: true,

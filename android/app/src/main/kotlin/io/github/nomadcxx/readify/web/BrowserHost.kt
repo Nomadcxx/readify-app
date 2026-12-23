@@ -37,7 +37,7 @@ data class BrowserState(
  * runs a script in it and takes the answer, as anything a page says, with suspicion.
  */
 @SuppressLint("SetJavaScriptEnabled")
-class BrowserHost(context: Context, url: String, blockAds: Boolean) {
+class BrowserHost(context: Context, url: String, blockAds: Boolean, onPdf: (url: String, userAgent: String) -> Unit) {
     private val mutableState = MutableStateFlow(BrowserState(url))
     val state: StateFlow<BrowserState> = mutableState.asStateFlow()
 
@@ -57,6 +57,10 @@ class BrowserHost(context: Context, url: String, blockAds: Boolean) {
         webViewClient = Client()
         webChromeClient = object : WebChromeClient() {
             override fun onProgressChanged(view: WebView, progress: Int) = mutableState.update { it.copy(progress = progress) }
+        }
+        // The browser cannot show a PDF, so it offers it as a download.
+        setDownloadListener { address, userAgent, _, mimeType, _ ->
+            if (mimeType == "application/pdf" && address.startsWith("https://")) onPdf(address, userAgent)
         }
         loadUrl(url)
     }

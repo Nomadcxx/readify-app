@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Stands in for another app that shares a file. -->
+        <provider
+            android:name=".SharedFiles"
+            android:authorities="${applicationId}.shared"
+            android:exported="false" />
+    </application>
+</manifest>

@@ -1,6 +1,9 @@
 package io.github.nomadcxx.readify.ui
 
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
@@ -23,6 +26,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.nomadcxx.readify.FakeProvider
 import io.github.nomadcxx.readify.ReadifyApp
+import io.github.nomadcxx.readify.SharedFiles
 import io.github.nomadcxx.readify.ShowWhenLocked
 import io.github.nomadcxx.readify.allowNotifications
 import io.github.nomadcxx.readify.data.ReadingPosition
@@ -31,6 +35,7 @@ import io.github.nomadcxx.readify.data.StoredDocument
 import io.github.nomadcxx.readify.model.ProviderId
 import io.github.nomadcxx.readify.model.SpeechChunk
 import io.github.nomadcxx.readify.playback.PlaybackStatus
+import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
@@ -509,6 +514,126 @@ class PasteAndListenTest {
         waitUntil("the longer article") { library().single().totalChars > 4_000 && state.totalChars > 4_000 }
         assertEquals(id, library().single().id)
         assertEquals(place, state.position)
+    }
+
+    /** Draws a PDF, puts it where another app would have it, and shares it from there. */
+    private fun sharePdf(name: String, vararg pages: (Canvas, Paint) -> Unit) {
+        val pdf = PdfDocument()
+        pages.forEachIndexed { i, draw ->
+            val page = pdf.startPage(PdfDocument.PageInfo.Builder(600, 800, i + 1).create())
+            draw(page.canvas, Paint().apply { textSize = 11f })
+            pdf.finishPage(page)
+        }
+        File(SharedFiles.folder(app), name).outputStream().use(pdf::writeTo)
+        pdf.close()
+        shareFile(name)
+    }
+
+    private fun shareFile(name: String) = activity.onActivity {
+        val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("application/pdf")
+        it.startActivity(intent.putExtra(Intent.EXTRA_STREAM, SharedFiles.address(app, name)))
+    }
+
+    /** Two columns under a header that every page has. */
+    private fun columns(number: Int): (Canvas, Paint) -> Unit = { canvas, paint ->
+        canvas.drawText("The Silent Wing", 50f, 40f, paint)
+        canvas.drawText("$number", 540f, 40f, paint)
+        for ((x, name) in listOf(50f to "left", 320f to "right")) {
+            for (line in 0..7) canvas.drawText("Page $number $name line $line says a few words.", x, 100f + line * 14, paint)
+        }
+    }
+
+    private fun pdfFiles() = app.pdfs.folder.list()?.toList().orEmpty()
+
+    @Test
+    fun readsASharedPdfInOrderAndMarksItsPages() {
+        val before = state.documentId
+        sharePdf("Owls at night.pdf", columns(1), columns(2), columns(3))
+        waitUntil("the PDF") { isShown("Play") && state.documentId != before && library().size == 1 }
+        assertEquals("nothing is paid for before Play", 0, provider.requests.get())
+        val item = library().single()
+        assertEquals("Owls at night", item.title)
+        val text = runBlocking { app.documents.load(item.id)!!.chunks }.joinToString(" ") { it.text }
+        assertTrue(text, text.startsWith("Page 1 left line 0") && "Silent" !in text)
+        assertTrue(text, text.indexOf("Page 1 left line 7") < text.indexOf("Page 1 right line 0"))
+        assertTrue(text, text.indexOf("Page 1 right line 7") < text.indexOf("Page 2 left line 0"))
+
+        compose.onNodeWithContentDescription("Play").performClick()
+        waitUntil("playback") { state.status == PlaybackStatus.Playing }
+        waitUntil("the word on the page") { eval("document.querySelectorAll('.marks .word').length") != "0" }
+        assertEquals("true", eval("document.querySelectorAll('canvas').length > 0"))
+
+        // A touch on "right line 3" goes on from there.
+        val (x, y) = eval(
+            "(() => { const b = document.querySelector('section').getBoundingClientRect(), s = b.width / 600; " +
+                "return [(b.left + 330 * s) * devicePixelRatio, (b.top + 138 * s) * devicePixelRatio]; })()",
+        ).trim('[', ']').split(',').map { it.toFloat() }
+        touch(x to y)
+        waitUntil("the touched line") {
+            val place = state.position ?: return@waitUntil false
+            val block = runBlocking { app.documents.load(item.id)!!.chunks }.filter { it.blockId == place.blockId }
+            val chunk = block.last { it.blockCharOffset <= place.charInBlock }
+            chunk.text.drop(place.charInBlock - chunk.blockCharOffset).startsWith("Page 1 right line 3")
+        }
+    }
+
+    @Test
+    fun theSamePdfStaysOneItemAndIsDeletedWithIt() {
+        sharePdf("Owls.pdf", columns(1), columns(2))
+        waitUntil("the PDF") { library().size == 1 && state.documentId == library().single().id }
+        val id = library().single().id
+        instrumentation.runOnMainSync { app.engine.next() }
+        val place = state.position
+        goHome()
+        assertTrue(isShown("PDF"))
+
+        shareFile("Owls.pdf")
+        waitUntil("the reader") { isShown("Back to your list") && isShown("Play") }
+        assertEquals(listOf(id), library().map { it.id })
+        assertEquals(place, state.position)
+
+        click("Remove")
+        waitUntil("the empty list") { library().isEmpty() }
+        assertEquals(listOf("$id.pdf"), pdfFiles())
+        // Shared once more while it could still be undone.
+        shareFile("Owls.pdf")
+        waitUntil("the reader") { library().size == 1 && isShown("Back to your list") }
+        click("Remove")
+        waitUntil("the notice") { isShown("Undo") }
+        waitUntil("the notice to go") { !isShown("Undo") }
+        waitUntil("the file to go") { pdfFiles().isEmpty() }
+    }
+
+    @Test
+    fun saysWhyAPdfCannotBeRead() {
+        sharePdf("Scan.pdf", { canvas, paint -> canvas.drawRect(50f, 50f, 300f, 300f, paint) })
+        waitUntil("the reason") { isShown("This PDF can't be opened") }
+        assertTrue(compose.onAllNodes(hasText("OCR", substring = true)).fetchSemanticsNodes().isNotEmpty())
+        click("OK")
+        waitUntil("the file to go") { pdfFiles().isEmpty() }
+
+        File(SharedFiles.folder(app), "page.pdf").writeText("<html>Please sign in</html>")
+        shareFile("page.pdf")
+        waitUntil("the reason") { isShown("This file isn't a PDF.") }
+        click("OK")
+
+        File(SharedFiles.folder(app), "broken.pdf").writeText("%PDF-1.7 and then nothing of use")
+        shareFile("broken.pdf")
+        waitUntil("the reason") { isShown("This PDF is damaged.") }
+        click("OK")
+        waitUntil("the file to go") { pdfFiles().isEmpty() }
+        assertTrue(library().isEmpty())
+    }
+
+    @Test
+    fun countsPagesWithoutTextAndLeavesPlaybackAlone() {
+        startPlaying(List(20) { "Something that goes on for quite a while." }.joinToString(" "))
+        val id = state.documentId
+        sharePdf("Part scan.pdf", columns(1), { canvas, paint -> canvas.drawRect(50f, 50f, 300f, 300f, paint) })
+        waitUntil("the choice") { isShown("Play later") }
+        waitUntil("the count") { isShown("1 page has no text to read") }
+        assertEquals(id, state.documentId)
+        assertEquals(PlaybackStatus.Playing, state.status)
     }
 
     @Test

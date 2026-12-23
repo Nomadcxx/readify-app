@@ -12,6 +12,7 @@ import android.webkit.WebViewClient
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
+import io.github.nomadcxx.readify.ReadifyApp
 import io.github.nomadcxx.readify.data.HighlightSettings
 import io.github.nomadcxx.readify.model.ActiveSyncPosition
 import io.github.nomadcxx.readify.model.SpeechChunk
@@ -61,6 +62,16 @@ sealed interface HostMessage {
         val skipRules: SkipRules = SkipRules(),
     ) : HostMessage
 
+    /** [path] is where [ReaderHost] serves the file. */
+    @Serializable
+    @SerialName("load-pdf")
+    data class LoadPdf(
+        val documentId: String,
+        val highlight: HighlightSettings,
+        val path: String = "/pdfs/$documentId.pdf",
+        val skipRules: SkipRules = SkipRules(),
+    ) : HostMessage
+
     @Serializable
     @SerialName("sync")
     data class Sync(val documentId: String, val position: ActiveSyncPosition) : HostMessage
@@ -82,7 +93,15 @@ sealed interface ReaderMessage {
 
     @Serializable
     @SerialName("document")
-    data class Document(val documentId: String, val chunks: List<SpeechChunk>, val totalChars: Int) : ReaderMessage
+    data class Document(
+        val documentId: String,
+        val chunks: List<SpeechChunk>,
+        val totalChars: Int,
+        /** Only for a PDF. */
+        val title: String = "",
+        /** Pages of a PDF without any text. */
+        val silentPages: Int = 0,
+    ) : ReaderMessage
 
     @Serializable
     @SerialName("empty")
@@ -103,7 +122,7 @@ sealed interface ReaderMessage {
 
 /** Shows the bundled reader page, which can reach nothing but itself. */
 @SuppressLint("SetJavaScriptEnabled")
-class ReaderHost(context: Context) {
+class ReaderHost(context: Context, isPdf: Boolean = false) {
     private val incoming = Channel<ReaderMessage>(Channel.UNLIMITED)
     private val gone = MutableStateFlow(false)
     private var page: JavaScriptReplyProxy? = null
@@ -120,8 +139,18 @@ class ReaderHost(context: Context) {
         settings.allowFileAccess = false
         settings.allowContentAccess = false
         settings.blockNetworkLoads = true
+        if (isPdf) {
+            // Its pages have their own sizes, which the phone's text size would pull apart. Pinching enlarges them.
+            settings.textZoom = 100
+            settings.builtInZoomControls = true
+            settings.displayZoomControls = false
+        }
         webViewClient = Client(
             WebViewAssetLoader.Builder()
+                .addPathHandler(
+                    "/pdfs/",
+                    WebViewAssetLoader.InternalStoragePathHandler(context, (context.applicationContext as ReadifyApp).pdfs.folder),
+                )
                 .addPathHandler("/", WebViewAssetLoader.AssetsPathHandler(context))
                 .build(),
         )

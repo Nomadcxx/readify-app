@@ -2,6 +2,7 @@ package io.github.nomadcxx.readify.data
 
 import android.database.sqlite.SQLiteDatabase
 import io.github.nomadcxx.readify.model.SpeechChunk
+import java.io.File
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -14,15 +15,16 @@ import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class DocumentStoreTest {
+    private val pdfs = PdfFiles(File(RuntimeEnvironment.getApplication().filesDir, "pdfs"))
     private var database = open()
-    private var store: DocumentStore = RoomDocumentStore(database)
+    private var store: DocumentStore = RoomDocumentStore(database, pdfs)
 
     private fun open() = ReadifyDatabase.open(RuntimeEnvironment.getApplication())
 
     private fun reopen() {
         database.close()
         database = open()
-        store = RoomDocumentStore(database)
+        store = RoomDocumentStore(database, pdfs)
     }
 
     @After
@@ -71,13 +73,13 @@ class DocumentStoreTest {
         database.close()
         val file = RuntimeEnvironment.getApplication().getDatabasePath("readify.db").path
         SQLiteDatabase.openDatabase(file, null, SQLiteDatabase.OPEN_READWRITE).use {
-            for (column in LIBRARY_COLUMNS + "url") it.execSQL("ALTER TABLE documents DROP COLUMN $column")
+            for (column in LIBRARY_COLUMNS + "isPdf" + "url") it.execSQL("ALTER TABLE documents DROP COLUMN $column")
             it.execSQL("DROP TABLE room_master_table")
             it.version = 1
         }
 
         database = open()
-        store = RoomDocumentStore(database)
+        store = RoomDocumentStore(database, pdfs)
 
         assertEquals(document("a", ReadingPosition(1, "block-1", 4)), store.load("a"))
     }
@@ -90,16 +92,54 @@ class DocumentStoreTest {
         database.close()
         val file = RuntimeEnvironment.getApplication().getDatabasePath("readify.db").path
         SQLiteDatabase.openDatabase(file, null, SQLiteDatabase.OPEN_READWRITE).use {
-            for (column in LIBRARY_COLUMNS) it.execSQL("ALTER TABLE documents DROP COLUMN $column")
+            for (column in LIBRARY_COLUMNS + "isPdf") it.execSQL("ALTER TABLE documents DROP COLUMN $column")
             it.execSQL("DROP TABLE room_master_table")
             it.version = 2
         }
 
         database = open()
-        store = RoomDocumentStore(database)
+        store = RoomDocumentStore(database, pdfs)
 
         assertEquals(before, store.library().first())
         assertEquals(listOf(0 to 20, 14 to 20), before.map { it.readChars to it.totalChars })
+    }
+
+    @Test
+    fun theListFromBeforePdfsStaysAsItWas() = runBlocking {
+        store.save(document("a", ReadingPosition(1, "block-1", 4)).copy(url = "https://example.com/owls"))
+        store.save(document("b"))
+        store.enqueue("b")
+        val before = store.library().first()
+        database.close()
+        val file = RuntimeEnvironment.getApplication().getDatabasePath("readify.db").path
+        SQLiteDatabase.openDatabase(file, null, SQLiteDatabase.OPEN_READWRITE).use {
+            it.execSQL("ALTER TABLE documents DROP COLUMN isPdf")
+            it.execSQL("DROP TABLE room_master_table")
+            it.version = 3
+        }
+
+        database = open()
+        store = RoomDocumentStore(database, pdfs)
+
+        assertEquals(before, store.library().first())
+    }
+
+    @Test
+    fun aPdfIsDeletedWithItsDocumentAndNoSooner() = runBlocking {
+        val id = pdfs.add("%PDF-1.7 owls".byteInputStream())
+        val file = File(pdfs.folder, "$id.pdf")
+        val saved = document(id).copy(text = "", isPdf = true)
+        store.save(saved)
+        store.remove(id)
+        assertEquals(true, file.exists())
+        store.restore(id)
+        store.deleteRemoved(id)
+        store.deleteRemoved()
+        assertEquals(true, file.exists())
+        assertEquals(saved, store.load(id))
+        store.remove(id)
+        store.deleteRemoved(id)
+        assertEquals(false, file.exists())
     }
 
     private suspend fun ids() = store.library().first().map { it.id }

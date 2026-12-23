@@ -1,7 +1,10 @@
 package io.github.nomadcxx.readify.ui
 
+import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -32,6 +36,7 @@ import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -101,6 +106,7 @@ private fun AddBar(model: ReadifyViewModel) {
     ) {
         Row(Modifier.heightIn(min = 56.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Add a link or text", Modifier.weight(1f), color = colors.onSurfaceVariant)
+            ActionIcon(Icons.Pdf, "Open a PDF", onClick = rememberPdfPicker(model))
             ActionIcon(Icons.Paste, "Paste") {
                 val text = clipboardText(context).orEmpty()
                 // A pasted link has nothing to check or change, so it opens at once.
@@ -112,6 +118,27 @@ private fun AddBar(model: ReadifyViewModel) {
     }
 }
 
+/** Opens the phone's own file picker. */
+@Composable
+fun rememberPdfPicker(model: ReadifyViewModel): () -> Unit {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file -> file?.let(model::openPdf) }
+    return {
+        try {
+            picker.launch(arrayOf("application/pdf"))
+        } catch (_: ActivityNotFoundException) {
+            // Some phones have no file picker. Sharing a PDF still works.
+        }
+    }
+}
+
+@Composable
+fun PdfProblem(problem: String, onClose: () -> Unit) = AlertDialog(
+    onDismissRequest = onClose,
+    title = { Text("This PDF can't be opened") },
+    text = { Text(problem) },
+    confirmButton = { TextButton(onClose) { Text("OK") } },
+)
+
 @Composable
 private fun NothingSaved() = Column(
     Modifier.fillMaxSize().padding(horizontal = 40.dp),
@@ -120,7 +147,7 @@ private fun NothingSaved() = Column(
 ) {
     Text("Your list is empty", style = MaterialTheme.typography.titleMedium)
     Text(
-        "Share an article from your browser and pick Readify, or add a link above. It stays here until you remove it.",
+        "Share an article or a PDF from another app and pick Readify, or add one above. It stays here until you remove it.",
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
         style = MaterialTheme.typography.bodyMedium,
@@ -258,7 +285,7 @@ private fun ItemMenu(item: LibraryItem, model: ReadifyViewModel, isPlaying: Bool
             if (item.queuePlace == null) choice("Add to Up next", Icons.Queue) { model.enqueue(item.id) }
             else choice("Take out of Up next", Icons.Clear) { model.dequeue(item.id) }
         }
-        item.url?.let { url -> choice("Open web page", Icons.Web) { model.openPage(url) } }
+        item.url?.takeIf { !item.isPdf }?.let { url -> choice("Open web page", Icons.Web) { model.openPage(url) } }
         choice("Remove", Icons.Remove) { model.remove(item.id, item.title) }
     }
 }
@@ -298,4 +325,4 @@ private val LibraryItem.leftChars get() = (if (isFinished) totalChars else total
 
 private val LibraryItem.progress get() = if (totalChars == 0) 0f else (readChars.toFloat() / totalChars).coerceIn(0f, 1f)
 
-private val LibraryItem.source get() = url?.let(::siteOf) ?: "Pasted text"
+private val LibraryItem.source get() = url?.let(::siteOf) ?: if (isPdf) "PDF" else "Pasted text"

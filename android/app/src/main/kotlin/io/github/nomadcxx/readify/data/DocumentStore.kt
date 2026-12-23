@@ -1,8 +1,10 @@
 package io.github.nomadcxx.readify.data
 
 import io.github.nomadcxx.readify.model.SpeechChunk
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 
 /** A place in the document, not a time in the audio, so it survives changes of voice and speed. */
 data class ReadingPosition(val chunkIndex: Int, val blockId: String, val charInBlock: Int)
@@ -15,6 +17,8 @@ data class StoredDocument(
     val position: ReadingPosition?,
     /** Where an article came from. Then [text] is an `Article` as JSON, and otherwise what the user pasted. */
     val url: String? = null,
+    /** Then [text] is empty, and the file is in [PdfFiles] under [id]. */
+    val isPdf: Boolean = false,
 )
 
 /** A saved document without its text, for the list. */
@@ -26,6 +30,7 @@ data class LibraryItem(
     val readChars: Int,
     val isFinished: Boolean,
     val queuePlace: Long?,
+    val isPdf: Boolean,
 )
 
 interface DocumentStore {
@@ -62,15 +67,15 @@ interface DocumentStore {
 
     suspend fun restore(id: String)
 
-    /** Deletes [id] if it was removed, or everything that was. */
+    /** Deletes [id] if it was removed, or everything that was. With a PDF goes its file. */
     suspend fun deleteRemoved(id: String? = null)
 }
 
-class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
+class RoomDocumentStore(database: ReadifyDatabase, private val pdfs: PdfFiles) : DocumentStore {
     private val documents = database.documents()
 
     override fun library(): Flow<List<LibraryItem>> = documents.all().map { rows ->
-        rows.map { LibraryItem(it.id, it.title, it.url, it.totalChars, it.readChars, it.isFinished, it.queuePlace) }
+        rows.map { LibraryItem(it.id, it.title, it.url, it.totalChars, it.readChars, it.isFinished, it.queuePlace, it.isPdf) }
     }
 
     override suspend fun save(document: StoredDocument) = documents.replace(
@@ -88,6 +93,7 @@ class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
                     if (it.chunkIndex < position.chunkIndex) it.text.length else position.charInBlock - it.blockCharOffset
                 }
             } ?: 0,
+            isPdf = document.isPdf,
         ),
         parts(document.text).mapIndexed { i, text -> TextRow(document.id, i, text) },
         document.chunks.map {
@@ -117,6 +123,7 @@ class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
                 null
             },
             url = row.url,
+            isPdf = row.isPdf,
         )
     }
 
@@ -139,7 +146,12 @@ class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
 
     override suspend fun restore(id: String) = documents.setRemoved(id, false)
 
-    override suspend fun deleteRemoved(id: String?) = documents.deleteRemoved(id)
+    override suspend fun deleteRemoved(id: String?) {
+        val removed = documents.removedIds(id)
+        documents.deleteRemoved(id)
+        val kept = if (id == null) documents.ids().toSet() else null
+        withContext(Dispatchers.IO) { if (kept != null) pdfs.keepOnly(kept) else removed.forEach(pdfs::delete) }
+    }
 
     /** Never cuts between the two halves of an emoji: SQLite would replace each half. */
     private fun parts(text: String): List<String> = buildList {

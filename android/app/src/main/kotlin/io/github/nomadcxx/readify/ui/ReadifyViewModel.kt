@@ -1,10 +1,14 @@
 package io.github.nomadcxx.readify.ui
 
 import android.app.Application
+import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.nomadcxx.readify.ReadifyApp
 import io.github.nomadcxx.readify.data.LibraryItem
+import io.github.nomadcxx.readify.data.NotAPdfException
+import io.github.nomadcxx.readify.data.PdfTooLargeException
 import io.github.nomadcxx.readify.data.ReadingPosition
 import io.github.nomadcxx.readify.data.Settings
 import io.github.nomadcxx.readify.data.StoredDocument
@@ -22,11 +26,14 @@ import io.github.nomadcxx.readify.reader.ReaderMessage
 import io.github.nomadcxx.readify.tts.ProviderException.Kind
 import io.github.nomadcxx.readify.tts.VoiceInfo
 import io.github.nomadcxx.readify.web.PageCapture
+import io.github.nomadcxx.readify.web.downloadPdf
 import io.github.nomadcxx.readify.web.pageAddress
 import io.github.nomadcxx.readify.web.pageLink
 import io.github.nomadcxx.readify.web.sharedPageLink
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -52,6 +59,8 @@ data class OpenText(
     /** Set for an article from the web, whose [text] is an [Article] as JSON. */
     val url: String? = null,
     val andPlay: Boolean = true,
+    /** Then [text] is empty and the page is given the file. */
+    val isPdf: Boolean = false,
 )
 
 /** [removedId] can still be brought back. */
@@ -73,6 +82,8 @@ data class UiState(
     val notice: Notice? = null,
     /** Shown on the paste screen. */
     val pasteProblem: String? = null,
+    /** Why a PDF could not be opened. */
+    val pdfProblem: String? = null,
     /** Asks before spending on a long document. */
     val costWarningChars: Int? = null,
 )
@@ -107,15 +118,17 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
     /** Null until it has been read. */
     val library: StateFlow<List<LibraryItem>?> = app.documents.library().stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    init {
-        viewModelScope.launch {
-            try {
-                app.documents.deleteRemoved()
-                openLast()
-            } finally {
-                mutableUi.update { if (it.screen == Screen.STARTING) it.copy(screen = Screen.HOME) else it }
-            }
+    /** Tidies up, which must not meet a PDF that is only just coming in. */
+    private val starting = viewModelScope.launch {
+        try {
+            app.documents.deleteRemoved()
+            openLast()
+        } finally {
+            mutableUi.update { if (it.screen == Screen.STARTING) it.copy(screen = Screen.HOME) else it }
         }
+    }
+
+    init {
         viewModelScope.launch { followQueue() }
     }
 
@@ -265,6 +278,67 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         if (text.isBlank()) mutableUi.update { it.copy(pasteProblem = NOTHING_TO_READ) } else setDraft(text)
     }
 
+    /** Another app sent this file, or the user picked it. */
+    fun openPdf(file: Uri) {
+        val content = app.contentResolver
+        // Anything else could point into Readify's own files.
+        if (file.scheme != "content") return
+        addPdf(url = null) { add ->
+            val name = content.query(file, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            val input = content.openInputStream(file) ?: throw IOException("No file")
+            input.use(add) to name.orEmpty()
+        }
+    }
+
+    /** The web page being shown turned out to be a PDF. */
+    fun downloadPdf(url: String, userAgent: String) =
+        addPdf(url) { add -> downloadPdf(url, userAgent, add) to Uri.parse(url).lastPathSegment.orEmpty() }
+
+    /** [copy] passes the file on and returns its new ID with the file's name. */
+    private fun addPdf(url: String?, copy: ((InputStream) -> String) -> Pair<String, String>) {
+        mutableUi.update { it.copy(screen = Screen.READER, open = null, isBeside = false, following = true, pdfProblem = null) }
+        fun isWaitedFor() = ui.value.screen == Screen.READER && ui.value.open == null
+        viewModelScope.launch {
+            starting.join()
+            val (id, name) = try {
+                withContext(Dispatchers.IO) { copy(app.pdfs::add) }
+            } catch (e: Exception) {
+                // Another app's file can fail in any way, such as by taking back its permission.
+                if (e is CancellationException) throw e
+                if (isWaitedFor()) refusePdf(
+                    when (e) {
+                        is NotAPdfException -> "This file isn't a PDF."
+                        is PdfTooLargeException -> "This PDF is over 200 MB, which is too large for Readify."
+                        else -> if (url == null) "Readify couldn't get the file." else "Readify couldn't download it. Check your connection."
+                    },
+                )
+                return@launch
+            }
+            // Opened again while its removal could still be undone.
+            ui.value.notice?.takeIf { it.removedId == id }?.let { notice ->
+                mutableUi.update { it.copy(notice = null) }
+                app.documents.restore(notice.removedId!!)
+            }
+            val known = app.documents.load(id)
+            when {
+                // The user has gone on to something else.
+                !isWaitedFor() -> if (known == null) withContext(Dispatchers.IO) { app.pdfs.delete(id) }
+                known != null -> present(known, andPlay = false)
+                else -> {
+                    val title = name.replace(Regex("\\.pdf$", RegexOption.IGNORE_CASE), "").ifBlank { "PDF" }
+                    val open = OpenText(id, title, text = "", isNew = true, url, andPlay = false, isPdf = true)
+                    mutableUi.update { it.copy(open = open) }
+                }
+            }
+        }
+    }
+
+    private fun refusePdf(problem: String) =
+        mutableUi.update { it.copy(screen = Screen.HOME, open = null, isBeside = false, pdfProblem = problem) }
+
+    fun closePdfProblem() = mutableUi.update { it.copy(pdfProblem = null) }
+
     fun openArticle(page: PageCapture, andPlay: Boolean) {
         val text = Json.encodeToString(page.article)
         val title = page.article.title.ifBlank { page.article.site }
@@ -285,10 +359,12 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private fun StoredDocument.toOpenText() = OpenText(id, title, text, isNew = false, url)
+    private fun StoredDocument.toOpenText() = OpenText(id, title, text, isNew = false, url, isPdf = isPdf)
 
     fun load(open: OpenText): HostMessage =
-        if (open.url == null) {
+        if (open.isPdf) {
+            HostMessage.LoadPdf(open.id, settings.value.highlight)
+        } else if (open.url == null) {
             // The first line is on the page already, so it is not repeated as a heading.
             HostMessage.LoadText(open.id, title = "", open.text, settings.value.highlight)
         } else {
@@ -300,9 +376,16 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         when (message) {
             ReaderMessage.Ready -> open?.let { host.send(load(it)) }
             is ReaderMessage.Document -> if (message.documentId == open?.id) onDocument(open, message, host)
-            is ReaderMessage.Empty -> if (message.documentId == open?.id) giveUp(NOTHING_TO_READ)
+            is ReaderMessage.Empty -> if (message.documentId == open?.id) giveUp(open, if (open.isPdf) NO_TEXT_IN_PDF else NOTHING_TO_READ)
             is ReaderMessage.Failed ->
-                if (message.documentId == open?.id) giveUp("Readify couldn't prepare that text. Please try again.")
+                if (message.documentId == open?.id) giveUp(
+                    open,
+                    when (message.reason) {
+                        "PasswordException" -> "This PDF is locked with a password. Save a copy without one and open that."
+                        "InvalidPDFException" -> "This PDF is damaged."
+                        else -> if (open.isPdf) "Readify couldn't open this PDF." else "Readify couldn't prepare that text. Please try again."
+                    },
+                )
             is ReaderMessage.Tap -> if (message.documentId == playback.value.documentId) {
                 // The engine finds the passage from the block and character.
                 engine.seekTo(ReadingPosition(0, message.blockId, message.charInBlock))
@@ -315,23 +398,37 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
     private fun onDocument(open: OpenText, message: ReaderMessage.Document, host: ReaderHost) {
         // A page that was rebuilt reports the same document again. Playback must not notice.
         if (!open.isNew) return sendSync(host)
-        mutableUi.update { it.copy(open = open.copy(isNew = false)) }
-        setDraft("")
+        val title = message.title.ifBlank { open.title }
+        mutableUi.update { it.copy(open = open.copy(title = title, isNew = false)) }
+        if (!open.isPdf) setDraft("")
         viewModelScope.launch {
             // The player holds the text as it was.
             if (playback.value.documentId == open.id) engine.stop()
             val document = StoredDocument(
-                open.id, open.title, open.text, message.chunks, app.documents.load(open.id)?.position, open.url,
+                open.id, title, open.text, message.chunks, app.documents.load(open.id)?.position, open.url, open.isPdf,
             )
             app.documents.save(document)
             // The user may have moved on while it was being saved.
             if (ui.value.open?.id == open.id) present(document, open.andPlay, ui.value.screen)
+            if (message.silentPages > 0) {
+                notify(Notice(if (message.silentPages == 1) "1 page has no text to read" else "${message.silentPages} pages have no text to read"))
+            }
         }
     }
 
     /** Leaves whatever was playing alone. */
-    private fun giveUp(problem: String) =
-        mutableUi.update { it.copy(screen = Screen.PASTE, open = null, pasteProblem = problem) }
+    private fun giveUp(open: OpenText, problem: String) {
+        if (!open.isPdf) return mutableUi.update { it.copy(screen = Screen.PASTE, open = null, pasteProblem = problem) }
+        refusePdf(problem)
+        if (open.isNew) viewModelScope.launch(Dispatchers.IO) { app.pdfs.delete(open.id) }
+    }
+
+    /** Android ended the page. A PDF that was too much for it once would be again. */
+    fun pageCrashed(): Boolean {
+        val open = ui.value.open?.takeIf { it.isPdf && it.isNew } ?: return true
+        giveUp(open, "This PDF is too large for your phone's memory.")
+        return false
+    }
 
     fun sendSync(host: ReaderHost) {
         val state = playback.value
@@ -453,6 +550,7 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         const val TITLE_CHARS = 60
         const val NOTICE_TITLE_CHARS = 40
         const val NOTHING_TO_READ = "There's no readable text in that."
+        const val NO_TEXT_IN_PDF = "It has no text to read, only pictures of pages. A scanning app with text recognition (OCR) can add the text."
     }
 }
 

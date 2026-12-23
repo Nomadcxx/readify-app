@@ -83,12 +83,12 @@ fun ReaderScreen(model: ReadifyViewModel) {
                 if (isQueued) ActionIcon(Icons.Queued, "Take out of Up next") { model.dequeue(open.id) }
                 else ActionIcon(Icons.Queue, "Add to Up next") { model.enqueue(open.id) }
             }
-            open?.url?.let { url -> ActionIcon(Icons.Web, "Open web page") { model.openPage(url) } }
+            open?.url?.takeIf { !open.isPdf }?.let { url -> ActionIcon(Icons.Web, "Open web page") { model.openPage(url) } }
             if (open != null && !open.isNew) ActionIcon(Icons.Remove, "Remove") { model.remove(open.id, open.title) }
             ActionIcon(Icons.Settings, "Settings") { model.show(Screen.SETTINGS) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            key(rebuilt, open?.id) { ReaderPage(model, ui.following, onCrashed = { rebuilt++ }) }
+            key(rebuilt, open?.id) { ReaderPage(model, ui.following, isPdf = open?.isPdf == true, onCrashed = { if (model.pageCrashed()) rebuilt++ }) }
             Notices(model, Modifier.align(Alignment.BottomCenter))
         }
         if (ui.isBeside && !isCurrent && open != null) {
@@ -101,9 +101,9 @@ fun ReaderScreen(model: ReadifyViewModel) {
 }
 
 @Composable
-private fun ReaderPage(model: ReadifyViewModel, following: Boolean, onCrashed: () -> Unit) {
+private fun ReaderPage(model: ReadifyViewModel, following: Boolean, isPdf: Boolean, onCrashed: () -> Unit) {
     val context = LocalContext.current
-    val host = remember { ReaderHost(context) }
+    val host = remember { ReaderHost(context, isPdf) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     LaunchedEffect(host) {
@@ -122,12 +122,14 @@ private fun ReaderPage(model: ReadifyViewModel, following: Boolean, onCrashed: (
 
     Box(Modifier.fillMaxSize()) {
         AndroidView({ host.view }, Modifier.fillMaxSize(), onRelease = { host.destroy() })
-        // Text fades out under the player instead of being cut off by it.
-        val background = MaterialTheme.colorScheme.background
-        Box(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp)
-                .background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background))),
-        )
+        if (!isPdf) {
+            // Text fades out under the player instead of being cut off by it. On a white page that looks like dirt.
+            val background = MaterialTheme.colorScheme.background
+            Box(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(28.dp)
+                    .background(Brush.verticalGradient(listOf(background.copy(alpha = 0f), background))),
+            )
+        }
         if (!following) {
             Button(
                 onClick = { host.send(HostMessage.ResumeFollow) },
