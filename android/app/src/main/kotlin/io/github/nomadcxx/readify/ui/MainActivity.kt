@@ -58,6 +58,7 @@ private fun ReadifyScreens(model: ReadifyViewModel) {
     BackHandler(enabled = ui.screen != home) { model.show(home) }
     when (ui.screen) {
         Screen.PASTE -> PasteScreen(model)
+        Screen.STARTING -> Unit
         Screen.READER -> ReaderScreen(model)
         Screen.BROWSER -> BrowserScreen(model, onClose = { model.show(ui.beforePage) })
         Screen.SETTINGS -> SettingsScreen(model, onClose = { model.show(home) })

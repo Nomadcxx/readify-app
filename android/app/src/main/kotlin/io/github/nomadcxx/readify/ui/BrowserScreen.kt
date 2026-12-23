@@ -2,11 +2,17 @@ package io.github.nomadcxx.readify.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,8 +39,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -46,6 +55,9 @@ import io.github.nomadcxx.readify.web.BrowserState
 import io.github.nomadcxx.readify.web.PageCapture
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+/** After this the user sees the page, however busy it still is. */
+private const val LONGEST_COVER_MS = 15_000L
 
 @Composable
 fun BrowserScreen(model: ReadifyViewModel, onClose: () -> Unit) {
@@ -59,8 +71,10 @@ fun BrowserScreen(model: ReadifyViewModel, onClose: () -> Unit) {
 private fun Browser(model: ReadifyViewModel, startUrl: String, onClose: () -> Unit, onRebuild: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val host = remember { BrowserHost(context, startUrl) }
+    val host = remember { BrowserHost(context, startUrl, model.settings.value.blockAds) }
     val page by host.state.collectAsState()
+    val ui by model.ui.collectAsState()
+    val isCovered = ui.isPageCovered
     val playback by model.playback.collectAsState()
     var found by remember { mutableStateOf<PageCapture?>(null) }
     var hasLooked by remember { mutableStateOf(false) }
@@ -73,11 +87,24 @@ private fun Browser(model: ReadifyViewModel, startUrl: String, onClose: () -> Un
     // Pages go on adding text after they have loaded, so look again a little later.
     LaunchedEffect(page.visit) {
         if (page.visit == 0 || page.hasCrashed) return@LaunchedEffect
-        for (wait in listOf(400L, 1_200L, 3_000L)) {
+        val waits = listOf(400L, 1_200L, 3_000L)
+        for ((turn, wait) in waits.withIndex()) {
             delay(wait)
-            found = host.capture()
+            val before = found
+            val now = host.capture()
+            found = now
             hasLooked = true
+            if (!model.ui.value.isPageCovered || now == null) continue
+            // A notice that cuts the article short can come late, so wait until nothing changes.
+            val hasSettled = now == before && host.state.value.progress == 100
+            if (now.isWholeArticle && (hasSettled || turn == waits.lastIndex)) return@LaunchedEffect model.openArticle(now, andPlay = false)
         }
+        // A page that is still loading gets another turn when it is done.
+        if (host.state.value.progress == 100) model.uncoverPage()
+    }
+    LaunchedEffect(isCovered, page.hasFailed) {
+        if (!page.hasFailed) delay(LONGEST_COVER_MS)
+        model.uncoverPage()
     }
     val askForNotifications = rememberNotificationRequest()
     val retry = if (page.hasCrashed) onRebuild else host::reload
@@ -87,9 +114,9 @@ private fun Browser(model: ReadifyViewModel, startUrl: String, onClose: () -> Un
         AddressBar(page, onClose, retry)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (!page.hasCrashed) AndroidView({ host.view }, Modifier.fillMaxSize(), onRelease = { host.destroy() })
-            if (page.hasFailed) PageFailed(retry)
+            if (page.hasFailed) PageFailed(retry) else if (isCovered) ArticleOutline()
         }
-        ListenCard(
+        if (isCovered) GettingCard(siteOf(page.url), model::uncoverPage) else ListenCard(
             page = page,
             found = found,
             hasLooked = hasLooked,
@@ -100,7 +127,7 @@ private fun Browser(model: ReadifyViewModel, startUrl: String, onClose: () -> Un
                 scope.launch {
                     // The page may have changed since the user read what the card says about it.
                     val now = host.capture()
-                    if (now != null && now.canBeRead && now.isPreview == found?.isPreview) model.listenTo(now) else found = now
+                    if (now != null && now.canBeRead && now.isPreview == found?.isPreview) model.openArticle(now, andPlay = true) else found = now
                 }
             },
         )
@@ -143,7 +170,57 @@ private fun PageFailed(onRetry: () -> Unit) = Column(
     OutlinedButton(onClick = onRetry) { Text("Try again") }
 }
 
-/** Says what would be read before anything is, in the place where the player will be. */
+/** Stands in for the article while it is fetched, in the shape the reader will have. */
+@Composable
+private fun ArticleOutline() {
+    val colors = MaterialTheme.colorScheme
+    val pulse by rememberInfiniteTransition(label = "outline")
+        .animateFloat(0.45f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse")
+    Column(
+        Modifier.fillMaxSize().background(colors.background)
+            // The page underneath must not be touched by accident.
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } }
+            .padding(horizontal = 20.dp, vertical = 24.dp).graphicsLayer { alpha = pulse }.clearAndSetSemantics { },
+        Arrangement.spacedBy(14.dp),
+    ) {
+        @Composable
+        fun bar(width: Float, height: Int = 14) =
+            Box(Modifier.fillMaxWidth(width).height(height.dp).background(colors.surfaceContainerHigh, MaterialTheme.shapes.extraSmall))
+        bar(0.4f, 12)
+        bar(0.9f, 28)
+        bar(0.6f, 28)
+        for (paragraph in listOf(listOf(1f, 0.94f, 0.97f, 0.7f), listOf(0.96f, 1f, 0.91f, 0.98f, 0.45f), listOf(1f, 0.93f, 0.6f))) {
+            Spacer(Modifier.height(6.dp))
+            paragraph.forEach { bar(it) }
+        }
+    }
+}
+
+@Composable
+private fun GettingCard(site: String, onShowPage: () -> Unit) = BottomCard {
+    Column(Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Text("Getting the article", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "From $site. It opens here, ready to play.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    OutlinedButton(onShowPage, Modifier.fillMaxWidth().heightIn(min = 56.dp), shape = MaterialTheme.shapes.medium) {
+        Text("Show page")
+    }
+}
+
+/** Where the player will be. */
+@Composable
+private fun BottomCard(content: @Composable ColumnScope.() -> Unit) = Surface(
+    Modifier.fillMaxWidth().padding(12.dp),
+    MaterialTheme.shapes.large,
+    shadowElevation = 12.dp,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+) { Column(Modifier.animateContentSize().padding(16.dp), Arrangement.spacedBy(14.dp), content = content) }
+
+/** Says what would be read before anything is. */
 @Composable
 private fun ListenCard(
     page: BrowserState,
@@ -170,31 +247,24 @@ private fun ListenCard(
         else -> "No article here" to "Open one to listen to it."
     }
 
-    Surface(
-        Modifier.fillMaxWidth().padding(12.dp),
-        MaterialTheme.shapes.large,
-        shadowElevation = 12.dp,
-        border = BorderStroke(1.dp, colors.outlineVariant),
-    ) {
-        Column(Modifier.animateContentSize().padding(16.dp), Arrangement.spacedBy(14.dp)) {
-            Column(Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
-                Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-                if (detail != null) Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+    BottomCard {
+        Column(Modifier.padding(horizontal = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            if (detail != null) Text(detail, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (signInUrl != null) {
+                MainButton({ onSignIn(signInUrl) }, Modifier.weight(1f)) { Text("Sign in") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (signInUrl != null) {
-                    MainButton({ onSignIn(signInUrl) }, Modifier.weight(1f)) { Text("Sign in") }
+            if (canListen && found.isPreview) {
+                OutlinedButton(onListen, Modifier.weight(1f).heightIn(min = 56.dp), shape = MaterialTheme.shapes.medium) {
+                    Text("Hear preview")
                 }
-                if (canListen && found.isPreview) {
-                    OutlinedButton(onListen, Modifier.weight(1f).heightIn(min = 56.dp), shape = MaterialTheme.shapes.medium) {
-                        Text("Hear preview")
-                    }
-                } else if (canListen) {
-                    MainButton(onListen, Modifier.weight(1f)) {
-                        Icon(Icons.Play, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text("Listen")
-                    }
+            } else if (canListen) {
+                MainButton(onListen, Modifier.weight(1f)) {
+                    Icon(Icons.Play, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Listen")
                 }
             }
         }

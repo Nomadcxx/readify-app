@@ -207,6 +207,45 @@ describe('capture', () => {
     expect(lines(result)).toEqual([`p: ${LONG}`]);
   });
 
+  describe('on a news page', () => {
+    const head = '<meta property="og:site_name" content="Daily Owl">';
+    const texts = (body: string) => lines(open(`<article><h1>Owls</h1>${body}</article>`, head)).map((l) => l.replace(/^\w+: /, ''));
+
+    it('leaves out the parts around the article', () => {
+      expect(
+        texts(`<div>Ann Bird, Dec 22, 2026 3:54 AM</div><p>${LONG}</p>
+          <aside-box class="NewsletterSignUp_box"><p>The best of our reporting, every week.</p></aside-box>
+          <div class="author-mini-bio"><div>Ann Bird writes about owls for the Daily Owl and lives by a wood.</div></div>
+          <p>Promoted storiesClaim your bonus now!</p><p>Get our flagship newsletter every day. Sign up here.</p>
+          <p>Advertisement</p><p>${LONG} Again.</p>
+          <h2>Related stories</h2><p>Bats fly by night.</p>`)
+      ).toEqual([LONG, `${LONG} Again.`]);
+    });
+
+    it('leaves out comments that are longer than the article', () => {
+      const comments = `<div id="comments"><p>${LONG} ${LONG}</p><p>${LONG} I agree.</p></div>`;
+      expect(texts(`<p>${LONG}</p>${comments}`)).toEqual([LONG]);
+    });
+
+    it('keeps an article whose container has such a name', () => {
+      expect(texts(`<div class="comments-open has-newsletter"><p>${LONG}</p><p>Second.</p></div>`)).toEqual([LONG, 'Second.']);
+    });
+
+    it('keeps sentences and headings that only sound like them', () => {
+      const body = ['Subscribers get a newsletter, the owl said.', 'Sign up fees rose by a third in 2025.', 'Read more books.'];
+      expect(texts(`<p>${LONG}</p>${body.map((t) => `<p>${t}</p>`).join('')}<h2>Related work</h2><p>${LONG} End.</p>`)).toEqual([
+        LONG,
+        ...body,
+        'Related work',
+        `${LONG} End.`,
+      ]);
+    });
+
+    it('notices an article cut short', () => {
+      expect(open(`<article><h1>Owls</h1><p>${LONG}</p><p>You’ve read your last free article.</p></article>`).isPreview).toBe(true);
+    });
+  });
+
   it('knows a page for signing in', () => {
     expect(open(`<p>${LONG}</p>`).isSignIn).toBe(false);
     window.history.replaceState(null, '', '/sign-in?redirect=%2Fp%2Fowls');

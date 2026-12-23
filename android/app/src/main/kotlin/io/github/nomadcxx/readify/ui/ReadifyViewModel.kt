@@ -34,7 +34,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
-enum class Screen { PASTE, READER, BROWSER, SETTINGS }
+/** [STARTING] shows nothing, for the moment it takes to find what was read last. */
+enum class Screen { STARTING, PASTE, READER, BROWSER, SETTINGS }
 
 /** What the reader page shows. [isNew] until the page has cut it into passages and it is saved. */
 data class OpenText(
@@ -44,15 +45,18 @@ data class OpenText(
     val isNew: Boolean,
     /** Set for an article from the web, whose [text] is an [Article] as JSON. */
     val url: String? = null,
+    val andPlay: Boolean = true,
 )
 
 data class UiState(
-    val screen: Screen = Screen.PASTE,
+    val screen: Screen = Screen.STARTING,
     val open: OpenText? = null,
     val following: Boolean = true,
     /** The web page being shown, and where closing it leads. */
     val pageUrl: String = "",
     val pageRequest: Int = 0,
+    /** The page was shared to be heard, so it stays covered unless the user has to do something on it. */
+    val isPageCovered: Boolean = false,
     val beforePage: Screen = Screen.PASTE,
     /** Shown on the paste screen. */
     val pasteProblem: String? = null,
@@ -90,19 +94,24 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         viewModelScope.launch {
-            engine.setSpeed(settings.value.speed)
-            val document = engine.state.value.documentId?.let { app.documents.load(it) }
-                ?: app.documents.latest()
-                ?: return@launch
-            engine.setVoice(app.voice())
-            // The user may already have pasted something else.
-            if (ui.value.open != null) return@launch
-            engine.open(document.id)
-            mutableUi.update {
-                if (it.open != null) it
-                // The app may have been opened to show a page.
-                else it.copy(if (it.screen == Screen.PASTE) Screen.READER else it.screen, document.toOpenText())
+            try {
+                openLast()
+            } finally {
+                mutableUi.update { if (it.screen == Screen.STARTING) it.copy(screen = Screen.PASTE) else it }
             }
+        }
+    }
+
+    private suspend fun openLast() {
+        engine.setSpeed(settings.value.speed)
+        val document = engine.state.value.documentId?.let { app.documents.load(it) } ?: app.documents.latest() ?: return
+        engine.setVoice(app.voice())
+        // Something shared may already have been opened.
+        if (ui.value.open != null) return
+        engine.open(document.id)
+        mutableUi.update {
+            if (it.open != null) it
+            else it.copy(screen = if (it.screen == Screen.STARTING) Screen.READER else it.screen, open = document.toOpenText())
         }
     }
 
@@ -125,12 +134,17 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun openPage(url: String) = mutableUi.update {
+    fun openPage(url: String, isCovered: Boolean = false) = mutableUi.update {
         it.copy(
             screen = Screen.BROWSER,
             pageUrl = url,
             pageRequest = it.pageRequest + 1,
-            beforePage = if (it.screen == Screen.BROWSER) it.beforePage else it.screen,
+            isPageCovered = isCovered,
+            beforePage = when (it.screen) {
+                Screen.BROWSER -> it.beforePage
+                Screen.STARTING -> Screen.PASTE
+                else -> it.screen
+            },
             pasteProblem = null,
         )
     }
@@ -138,15 +152,17 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
     /** Remembered so that turning the phone does not go back to the first page. */
     fun visited(url: String) = mutableUi.update { it.copy(pageUrl = url) }
 
-    /** Another app sent this. Nothing is read, or paid for, before the user presses Listen. */
+    fun uncoverPage() = mutableUi.update { it.copy(isPageCovered = false) }
+
+    /** Another app sent this. Nothing is read, or paid for, before the user presses Listen or Play. */
     fun share(text: String) {
         val link = sharedPageLink(text)
-        if (link != null) return openPage(link)
+        if (link != null) return openPage(link, isCovered = true)
         show(Screen.PASTE)
         if (text.isBlank()) mutableUi.update { it.copy(pasteProblem = NOTHING_TO_READ) } else setDraft(text)
     }
 
-    fun listenTo(page: PageCapture) {
+    fun openArticle(page: PageCapture, andPlay: Boolean) {
         val text = Json.encodeToString(page.article)
         val title = page.article.title.ifBlank { page.article.site }
         // The page itself says this, and it is opened again later.
@@ -155,13 +171,13 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
             val known = app.documents.findByUrl(url)?.takeIf { it.text == text }
             if (known == null) {
                 mutableUi.update {
-                    it.copy(screen = Screen.READER, open = OpenText(UUID.randomUUID().toString(), title, text, isNew = true, url))
+                    it.copy(screen = Screen.READER, open = OpenText(UUID.randomUUID().toString(), title, text, isNew = true, url, andPlay))
                 }
             } else {
                 engine.setVoice(app.voice())
                 engine.open(known.id)
                 mutableUi.update { it.copy(screen = Screen.READER, open = known.toOpenText()) }
-                play()
+                if (andPlay) play()
             }
             setDraft("")
         }
@@ -203,7 +219,7 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
             app.documents.save(StoredDocument(open.id, open.title, open.text, message.chunks, null, open.url))
             engine.setVoice(app.voice())
             engine.open(open.id)
-            play()
+            if (open.andPlay) play()
         }
     }
 
@@ -234,6 +250,8 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         costAcceptedFor = playback.value.documentId
         engine.play()
     }
+
+    fun setBlockAds(isOn: Boolean) = app.settings.update { it.copy(blockAds = isOn) }
 
     fun pause() = engine.pause()
 

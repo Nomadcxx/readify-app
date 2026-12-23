@@ -35,7 +35,7 @@ class PageLinkTest {
 
     private fun answer(signIn: String = "", kind: String = "p", preview: Boolean = false) =
         """{"url":"https://a.example/p","article":{"title":"T","site":"S","byline":"","lang":"en",
-            "blocks":[{"kind":"$kind","runs":[{"text":"Owls","strong":true}]}]},"isPreview":$preview,"isSignIn":false,"signInUrl":"$signIn"}"""
+            "blocks":[{"kind":"$kind","runs":[{"text":"Owls","strong":true}]}]},"isPreview":$preview,"isParsed":true,"isSignIn":false,"signInUrl":"$signIn"}"""
 
     @Test
     fun readsWhatThePageScriptFound() {
@@ -45,6 +45,19 @@ class PageLinkTest {
         assertEquals(BlockKind.PARAGRAPH, capture.article.blocks.single().kind)
         assertFalse(capture.copy(isSignIn = true).canBeRead)
         assertFalse(capture.copy(article = capture.article.copy(blocks = emptyList())).canBeRead)
+    }
+
+    @Test
+    fun opensTheReaderAtOnceOnlyForAWholeArticle() {
+        val short = PageCapture.parse(answer())!!
+        val run = short.article.blocks.single().runs.single()
+        val block = short.article.blocks.single().copy(runs = listOf(run.copy(text = "Owls. ".repeat(200))))
+        val whole = short.copy(article = short.article.copy(blocks = listOf(block)))
+        assertTrue(whole.isWholeArticle)
+        assertFalse(short.isWholeArticle)
+        assertFalse(whole.copy(isPreview = true).isWholeArticle)
+        assertFalse(whole.copy(isSignIn = true).isWholeArticle)
+        assertFalse(whole.copy(isParsed = false).isWholeArticle)
     }
 
     @Test

@@ -1,6 +1,7 @@
 import { findMainContentRoot } from '../content/extractor';
 import { collectReadableBlocks } from '../content/extractor/shadow-walker';
 import type { SkipRules } from '../shared/types';
+import { saysPaywall, withoutClutter } from './clutter';
 import type { Article, ArticleBlock, BlockKind, TextRun } from './article';
 
 /** What the app learns from a page. It is the page's own word, so the app must not trust it. */
@@ -9,6 +10,8 @@ export interface Capture {
   article: Article;
   /** Only a free preview is on the page. */
   isPreview: boolean;
+  /** All of the page has arrived, though scripts may still add to it. */
+  isParsed: boolean;
   /** The page is for signing in, not for reading. */
   isSignIn: boolean;
   /** Where the page says to sign in. */
@@ -60,7 +63,7 @@ export function capture(win: Window = window): Capture {
   try {
     const root = doc.querySelector<HTMLElement>(KNOWN_BODIES) ?? findMainContentRoot(doc, RULES);
     const title = titleOf(doc, root);
-    const blocks = blocksOf(root as HTMLElement, title);
+    const { blocks, isCut } = blocksOf(root as HTMLElement, title);
 
     const paywall = doc.querySelector(PAYWALL);
     const signIn = paywall?.querySelector<HTMLAnchorElement>('a[href*="sign-in"], a[href*="login"]');
@@ -73,7 +76,8 @@ export function capture(win: Window = window): Capture {
         lang: doc.documentElement.lang,
         blocks,
       },
-      isPreview: paywall !== null,
+      isPreview: paywall !== null || isCut,
+      isParsed: doc.readyState !== 'loading',
       isSignIn: /\/(sign|log)[-_]?in\b/i.test(win.location.pathname) || isVisible(doc.querySelector('input[type=password]')),
       signInUrl: signIn?.href ?? '',
     };
@@ -104,30 +108,47 @@ function expandSections(doc: Document): () => void {
   return () => undo.forEach((step) => step());
 }
 
-function blocksOf(root: HTMLElement, title: string): ArticleBlock[] {
-  const found = collectReadableBlocks(root, RULES)
+function blocksOf(root: HTMLElement, title: string): { blocks: ArticleBlock[]; isCut: boolean } {
+  const all = collectReadableBlocks(root, RULES)
     .map(({ element, textNodes }) => ({
+      element: closestAround(textNodes),
       kind: kindOf(element),
       runs: runsOf(element, textNodes),
       isLink: textNodes.every((node) => node.parentElement?.closest('a')),
     }))
-    .filter(({ runs }) => runs.length > 0);
+    .filter(({ runs }) => runs.length > 0)
+    .map((block) => ({ ...block, text: textOf(block), isHeading: block.kind.startsWith('h') }));
+  const isCut = all.some(({ text }) => saysPaywall(text));
 
   // Pages that part their text with line breaks have few or no paragraphs to find.
   const paragraphs = (root.innerText ?? '').split(/\n\s*\n/).map(clean).filter(Boolean);
   const length = (texts: string[]) => texts.reduce((sum, text) => sum + text.length, 0);
   const loose = paragraphs.filter((text) => text.length > LONG_TEXT);
-  const kept = found.map(textOf);
+  const kept = all.map(({ text }) => text);
   const missed = loose.filter((text) => !kept.some((block) => text.includes(block) || block.includes(text)));
-  if (length(missed) > length(kept)) return paragraphs.map((text) => ({ kind: 'p', runs: [{ text }] }));
+  if (length(missed) > length(kept)) {
+    return { blocks: paragraphs.map((text) => ({ kind: 'p', runs: [{ text }] })), isCut };
+  }
 
   // The title is kept apart, so it is not read twice. What stands above it is not the article.
-  const titleAt = found.slice(0, 5).map((block) => letters(textOf(block))).lastIndexOf(letters(title));
-  if (titleAt >= 0) found.splice(0, titleAt + 1);
+  const titleAt = all.slice(0, 5).map(({ text }) => letters(text)).lastIndexOf(letters(title));
+  // Some pages put the title, author and date in one piece above the article.
+  const isTitleBox = ({ element, text }: (typeof all)[number], index: number) =>
+    index < 4 && element.localName !== 'p' && text.length < 500 && title.length > 15 && letters(text).includes(letters(title));
+  const found = withoutClutter(
+    all.slice(titleAt + 1).filter((block, index) => !isTitleBox(block, index) && !saysPaywall(block.text)),
+    root
+  );
   // Menus before and after the article, and the headings left without anything under them.
   while (found[0]?.isLink) found.shift();
-  while (found.at(-1)?.isLink || found.at(-1)?.kind.startsWith('h')) found.pop();
-  return found.map(({ kind, runs }) => ({ kind, runs }));
+  while (found.at(-1)?.isLink || found.at(-1)?.isHeading) found.pop();
+  return { blocks: found.map(({ kind, runs }) => ({ kind, runs })), isCut };
+}
+
+function closestAround(nodes: Text[]): Element {
+  let around = nodes[0].parentElement!;
+  while (around.parentElement && !nodes.every((node) => around.contains(node))) around = around.parentElement;
+  return around;
 }
 
 function isVisible(element: Element | null): boolean {
@@ -207,11 +228,14 @@ function meta(doc: Document, name: string): string {
 
 function titleOf(doc: Document, root: Element): string {
   const shared = meta(doc, 'og:title');
-  const headings = [root, root.closest('article'), doc]
-    .map((part) => clean(part?.querySelector('h1')?.textContent))
-    .filter(Boolean);
+  const article = root.closest('article');
+  const [inside, anywhere] = [[root === doc.body ? article : root, article], [doc]].map((parts) =>
+    parts.map((part) => clean(part?.querySelector('h1')?.textContent)).find(Boolean)
+  );
   // On some sites the only h1 is the site's own name.
-  return headings.find((heading) => !shared || shared.includes(heading)) || shared || headings[0] || clean(doc.title);
+  if (inside && letters(inside) !== letters(meta(doc, 'og:site_name'))) return inside;
+  if (anywhere && (!shared || shared.includes(anywhere))) return anywhere;
+  return shared || anywhere || clean(doc.title);
 }
 
 function authorOf(doc: Document): string {

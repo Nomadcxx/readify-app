@@ -50,6 +50,10 @@ class ReadifyApp : Application() {
     @VisibleForTesting
     var testProvider: TtsProvider? = null
 
+    /** Answers for web sites in device tests: the page at an address, or null to really ask for it. */
+    @VisibleForTesting
+    var testPage: ((String) -> String?)? = null
+
     private var lastVoice: Pair<Any, VoiceContext>? = null
 
     /** The voice chosen in [settings]. The same object as last time if nothing changed, so playback is left alone. */

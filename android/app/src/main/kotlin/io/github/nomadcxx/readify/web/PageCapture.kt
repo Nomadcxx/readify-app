@@ -12,10 +12,14 @@ data class PageCapture(
     val url: String,
     val article: Article,
     val isPreview: Boolean,
+    val isParsed: Boolean,
     val isSignIn: Boolean,
     val signInUrl: String,
 ) {
     val chars: Int get() = article.blocks.sumOf { block -> block.runs.sumOf { it.text.length } }
+
+    /** Clearly an article, so the reader can open without the user looking at the page first. */
+    val isWholeArticle: Boolean get() = isParsed && canBeRead && !isPreview && chars >= ARTICLE_CHARS
 
     val canBeRead: Boolean get() = !isSignIn && chars in 1..MAX_CHARS
 
@@ -28,6 +32,9 @@ data class PageCapture(
     companion object {
         /** About 18 hours of listening. */
         const val MAX_CHARS = 1_000_000
+
+        /** About 40 seconds of listening. Notices and cookie questions are shorter. */
+        private const val ARTICLE_CHARS = 600
 
         private val json = Json { ignoreUnknownKeys = true }
 

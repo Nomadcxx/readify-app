@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
@@ -29,10 +30,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -166,6 +169,26 @@ fun SettingsScreen(model: ReadifyViewModel, onClose: () -> Unit) {
                 }
             }
             Section("Websites") {
+                val settings by model.settings.collectAsState()
+                Card {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(settings.blockAds, role = Role.Switch, onValueChange = model::setBlockAds)
+                            .padding(16.dp),
+                        Arrangement.spacedBy(14.dp),
+                        Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Block ads", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Pages load with less clutter. Substack and sign-in pages are left as they are.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(settings.blockAds, onCheckedChange = null)
+                    }
+                }
                 Text(
                     "Sign in once to hear posts you subscribe to. You sign in on the site's own page, and Readify never sees your password.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -8,9 +8,11 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import io.github.nomadcxx.readify.ReadifyApp
 import kotlin.coroutines.resume
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,9 +37,12 @@ data class BrowserState(
  * runs a script in it and takes the answer, as anything a page says, with suspicion.
  */
 @SuppressLint("SetJavaScriptEnabled")
-class BrowserHost(context: Context, url: String) {
+class BrowserHost(context: Context, url: String, blockAds: Boolean) {
     private val mutableState = MutableStateFlow(BrowserState(url))
     val state: StateFlow<BrowserState> = mutableState.asStateFlow()
+
+    private val adFilter = if (blockAds) AdFilter { context.assets.open("adblock/hosts.txt").bufferedReader().lineSequence() } else null
+    private val testPage = (context.applicationContext as ReadifyApp).testPage
 
     private val script by lazy { context.assets.open("capture.js").bufferedReader().use { it.readText() } }
 
@@ -84,12 +89,25 @@ class BrowserHost(context: Context, url: String) {
             return true
         }
 
+        /** Runs off the main thread. */
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url.toString()
+            if (request.isForMainFrame) {
+                adFilter?.pageStarted(url)
+                return testPage?.invoke(url)?.let { WebResourceResponse("text/html", "utf-8", it.byteInputStream()) }
+            }
+            return if (adFilter?.blocks(url) == true) WebResourceResponse("text/plain", "utf-8", "".byteInputStream()) else null
+        }
+
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) =
             mutableState.update { it.copy(url = url, hasFailed = false, canGoBack = view.canGoBack()) }
 
         /** Also called when a page changes its address without loading another. */
-        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) =
+        override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+            // A redirect or a page that changes its address is not asked for again.
+            adFilter?.pageStarted(url)
             mutableState.update { it.copy(url = url, canGoBack = view.canGoBack(), visit = it.visit + 1) }
+        }
 
         override fun onPageFinished(view: WebView, url: String) = mutableState.update { it.copy(visit = it.visit + 1) }
 

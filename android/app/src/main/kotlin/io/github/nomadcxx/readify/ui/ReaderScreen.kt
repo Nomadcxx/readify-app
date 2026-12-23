@@ -80,7 +80,11 @@ fun ReaderScreen(model: ReadifyViewModel) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             key(rebuilt) { ReaderPage(model, ui.following, onCrashed = { rebuilt++ }) }
         }
-        PlayerCard(model, playback)
+        PlayerCard(
+                model,
+                // Until a new text is ready the player still holds the last one, which Play must not start.
+                if (playback.documentId == ui.open?.id) playback else PlaybackState(speed = playback.speed),
+            )
     }
     ui.costWarningChars?.let { CostWarning(it, model::answerCostWarning) }
 }
@@ -183,8 +187,12 @@ private fun PlayerCard(model: ReadifyViewModel, playback: PlaybackState) {
                 ReadingProgress(playback.progress)
                 Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), Arrangement.SpaceBetween) {
                     val style = MaterialTheme.typography.bodySmall
-                    Text("Passage ${(playback.position?.chunkIndex ?: 0) + 1} of ${maxOf(1, playback.passages)}", color = colors.onSurfaceVariant, style = style)
-                    Text("${listeningTime(playback.remainingChars, playback.speed)} left", color = colors.onSurfaceVariant, style = style)
+                    if (playback.documentId == null) {
+                        Text("Getting it ready", color = colors.onSurfaceVariant, style = style)
+                    } else {
+                        Text("Passage ${(playback.position?.chunkIndex ?: 0) + 1} of ${maxOf(1, playback.passages)}", color = colors.onSurfaceVariant, style = style)
+                        Text("${listeningTime(playback.remainingChars, playback.speed)} left", color = colors.onSurfaceVariant, style = style)
+                    }
                 }
             }
         }
@@ -241,6 +249,7 @@ private fun VoiceButton(name: String, detail: String, onClick: () -> Unit) = Sur
 private fun Transport(model: ReadifyViewModel, playback: PlaybackState, onSpeed: () -> Unit) {
     val status = playback.status
     val wantsSound = status == PlaybackStatus.Playing || status is PlaybackStatus.Buffering
+    val askForNotifications = rememberNotificationRequest()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             FilledTonalButton(
@@ -253,7 +262,14 @@ private fun Transport(model: ReadifyViewModel, playback: PlaybackState, onSpeed:
         ActionIcon(Icons.Previous, "Previous passage", onClick = model::previous)
         Box(Modifier.padding(horizontal = 14.dp).size(68.dp), Alignment.Center) {
             FilledIconButton(
-                onClick = if (wantsSound) model::pause else model::play,
+                onClick = {
+                    if (wantsSound) {
+                        model.pause()
+                    } else {
+                        askForNotifications()
+                        model.play()
+                    }
+                },
                 modifier = Modifier.size(60.dp),
                 enabled = playback.documentId != null,
             ) {

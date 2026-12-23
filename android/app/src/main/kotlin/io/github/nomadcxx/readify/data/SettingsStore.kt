@@ -42,6 +42,7 @@ data class Settings(
     val speed: Float = 1f,
     val openAiBaseUrl: String = "http://127.0.0.1:8004/v1",
     val highlight: HighlightSettings = HighlightSettings(),
+    val blockAds: Boolean = true,
     private val voices: Map<ProviderId, VoiceSettings> = emptyMap(),
 ) {
     fun voice(provider: ProviderId): VoiceSettings = voices[provider] ?: when (provider) {

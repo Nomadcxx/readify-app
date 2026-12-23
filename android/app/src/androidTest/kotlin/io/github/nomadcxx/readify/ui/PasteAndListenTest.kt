@@ -56,6 +56,7 @@ class PasteAndListenTest {
     fun open() {
         allowNotifications()
         app.testProvider = provider
+        app.testPage = { pages[it] }
         app.settings.update { Settings(activeProvider = ProviderId.SPEECHIFY) }
         activity = ActivityScenario.launch(MainActivity::class.java)
     }
@@ -65,6 +66,7 @@ class PasteAndListenTest {
         instrumentation.runOnMainSync { app.engine.stop() }
         activity.close()
         app.testProvider = null
+        app.testPage = null
     }
 
     private fun waitUntil(what: String, condition: () -> Boolean) {
@@ -244,13 +246,11 @@ class PasteAndListenTest {
         compose.onNodeWithText("Open page").performClick()
     }
 
-    /** As if the site had answered. There is no such site, so opening it has failed first. */
+    private val pages = mutableMapOf<String, String>()
+
+    /** What the site at [url] answers. */
     private fun answerWith(url: String, body: String) {
-        waitUntil("the failure") { isShown("This page couldn't be opened") }
-        val web = webView()
-        instrumentation.runOnMainSync {
-            web.loadDataWithBaseURL(url, "<html lang='en'><body>$body</body></html>", "text/html", "utf-8", url)
-        }
+        pages[url] = "<html lang='en'><body>$body</body></html>"
     }
 
     private val article = "<article><h1>How owls fly</h1><p>${"Owls fly without any sound at all. ".repeat(8)}</p></article>"
@@ -258,8 +258,8 @@ class PasteAndListenTest {
     @Test
     fun readsTheArticleBehindALink() {
         val url = "https://owls.invalid/p/flight"
-        openLink(url)
         answerWith(url, article)
+        openLink(url)
         waitUntil("the article") { isShown("How owls fly") }
         assertEquals("nothing is paid for before Listen", 0, provider.requests.get())
         assertEquals("\"undefined\"", eval("typeof readifyHost"))
@@ -273,7 +273,6 @@ class PasteAndListenTest {
         // The same article again goes on from where it was.
         val id = state.documentId
         compose.onNodeWithContentDescription("Open web page").performClick()
-        answerWith(url, article)
         waitUntil("the article") { isShown("Listen") }
         compose.onNodeWithText("Listen").performClick()
         waitUntil("the reader") { isShown("New text") }
@@ -283,8 +282,8 @@ class PasteAndListenTest {
     @Test
     fun saysWhenOnlyAPreviewIsFree() {
         val url = "https://owls.invalid/p/paid"
-        openLink(url)
         answerWith(url, "$article<div data-testid='paywall'><a href='https://substack.com/sign-in'>Sign in</a></div>")
+        openLink(url)
         waitUntil("the reason") { isShown("Only a preview is free") }
         assertTrue(isShown("Sign in"))
         assertTrue(isShown("Hear preview"))
@@ -295,8 +294,8 @@ class PasteAndListenTest {
     fun aPageWithoutAnArticleLeavesPlaybackAlone() {
         startPlaying("One paragraph with a good many words in it, so that it is still being read during all of this.")
         val id = state.documentId
-        openLink("https://owls.invalid/empty")
         answerWith("https://owls.invalid/empty", "<nav><a href='/'>Home</a></nav>")
+        openLink("https://owls.invalid/empty")
         waitUntil("the reason") { isShown("No article here") }
         assertTrue(!isShown("Listen"))
         assertEquals(id, state.documentId)
@@ -308,9 +307,46 @@ class PasteAndListenTest {
     }
 
     @Test
-    fun opensWhatOtherAppsShare() {
-        send(Intent.ACTION_SEND, Intent.EXTRA_TEXT, "How owls fly https://owls.invalid/p/flight")
-        waitUntil("the page") { isShown("owls.invalid") }
+    fun aSharedArticleOpensInTheReaderReadyToPlay() {
+        val url = "https://owls.invalid/p/long"
+        answerWith(url, "<article><h1>How owls fly</h1>${"<p>${"Owls fly without any sound at all. ".repeat(8)}</p>".repeat(4)}</article>")
+        val before = state.documentId
+        send(Intent.ACTION_SEND, Intent.EXTRA_TEXT, "How owls fly $url")
+        waitUntil("the cover") { isShown("Getting the article") }
+        waitUntil("the reader") { isShown("Play") && state.documentId != before }
+        assertEquals("nothing is paid for before Play", 0, provider.requests.get())
+        compose.onNodeWithContentDescription("Play").performClick()
+        waitUntil("playback") { state.status == PlaybackStatus.Playing }
+    }
+
+    @Test
+    fun aSharedPageIsShownWhenOnlyAPreviewIsFree() {
+        val url = "https://owls.invalid/p/paid"
+        answerWith(url, "$article$article$article<div data-testid='paywall'><a href='https://substack.com/sign-in'>Sign in</a></div>")
+        send(Intent.ACTION_SEND, Intent.EXTRA_TEXT, url)
+        waitUntil("the reason") { isShown("Only a preview is free") }
+        assertEquals(0, provider.requests.get())
+    }
+
+    @Test
+    fun saysWhenASharedPageCannotBeOpened() {
+        send(Intent.ACTION_SEND, Intent.EXTRA_TEXT, "https://owls.invalid/gone")
+        waitUntil("the failure") { isShown("This page couldn't be opened") }
+        assertTrue(isShown("No page to read"))
+    }
+
+    @Test
+    fun startingWithSharedTextShowsItInsteadOfTheLastDocument() {
+        startPlaying("Something read before.")
+        activity.close()
+        val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "Shared words.")
+        activity = ActivityScenario.launch(intent)
+        waitUntil("the last document") { isShown("Continue listening") }
+        assertTrue(isShown("Shared words."))
+    }
+
+    @Test
+    fun selectedTextWaitsToBeHeard() {
         send(Intent.ACTION_PROCESS_TEXT, Intent.EXTRA_PROCESS_TEXT, "Selected words.")
         waitUntil("the text") { isShown("Selected words.") }
         assertEquals("nothing is read before Listen", 0, provider.requests.get())

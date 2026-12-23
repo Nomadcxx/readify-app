@@ -21,11 +21,17 @@ The build also compiles the reader page from `src/android-reader`, so a change t
 
 ## Listen to a web article
 
-1. Paste the article's link and press **Open page**. Or share the link from your browser or the Substack app and pick Readify.
+The quickest way is to share a page from Brave, Chrome or the Substack app and pick Readify. The article opens in the reader, ready to play. If the page needs you first, for example to sign in, Readify shows it instead.
+
+To start from a link:
+
+1. Paste it and press **Open page**.
 2. Close any cookie banner. The card at the bottom shows the title and listening time of what Readify found.
 3. Press **Listen**.
 
 Opening an article you have already started goes on from where you stopped, unless its text has changed.
+
+Readify leaves out what sites put around their articles, such as promoted stories, newsletter invitations and comments. It also blocks requests to known ad servers. You can turn that off in Settings, under Websites. Substack and sign-in pages are never filtered.
 
 You can also select text in another app and choose **Listen with Readify**. Shared or selected text waits in the app until you press Listen.
 
@@ -60,3 +66,7 @@ For a server at home, enter its address, such as `http://192.168.1.20:8880/v1`. 
 ## Privacy
 
 There is no Readify account, server or analytics. Articles are picked out of the page on the phone, and web pages have no access to your keys or saved text. Pages open over `https://` only. The provider you choose receives the text you play. Your text, position and audio stay on the phone and are left out of Android backups. API keys are encrypted with a key held in Android's keystore.
+
+## Credits
+
+The list of ad servers comes from the [AdAway default blocklist](https://github.com/AdAway/adaway.github.io) by Kicelo, Dominik Schuermann and contributors, under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). It is updated only with the app.
