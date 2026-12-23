@@ -9,7 +9,8 @@
   <p>Listen to articles, Substack posts and PDFs on Android.<br>
   Share a page from your browser, follow the highlighted words or put the phone in your pocket.</p>
   <p>
-    <a href="#install"><strong>Install</strong></a>
+    <a href="https://github.com/Nomadcxx/readify-app/releases/latest/download/Readify.apk"><strong>Download Readify.apk</strong></a>
+    · <a href="#install">Install</a>
     · <a href="docs/guide.md">Guide</a>
     · <a href="#privacy-and-costs">Privacy and costs</a>
     · <a href="https://github.com/Nomadcxx/readify">Browser extension</a>
@@ -32,7 +33,7 @@
 The pictures show sample texts and a simulated speech provider.
 
 > [!NOTE]
-> This is an early version, and there is no ready-made download yet. You build it yourself, which takes one command once the tools are installed.
+> This is an early version. It is not on Google Play, so you install and update it yourself.
 
 ## What it does
 
@@ -46,6 +47,16 @@ Tap any line to listen from there. Scroll away to check something, then press **
 
 ## Install
 
+You need Android 10 or later.
+
+1. On your phone, [download **Readify.apk**](https://github.com/Nomadcxx/readify-app/releases/latest/download/Readify.apk).
+2. Open the file. Android asks you to allow installs from your browser the first time.
+
+To update, install the newer APK over the old one. Your list and settings stay.
+
+<details>
+<summary><strong>Build from source (optional)</strong></summary>
+
 You need JDK 17, Node.js 24, [pnpm 12](https://pnpm.io/installation) and the [Android SDK](https://developer.android.com/studio). Turn on USB debugging on the phone and connect it.
 
 ```bash
@@ -55,7 +66,11 @@ export JAVA_HOME=/path/to/jdk-17 ANDROID_HOME=/path/to/android-sdk
 ./gradlew installDebug
 ```
 
-To update, run `git pull --ff-only` and the last command again. Your list and settings stay.
+To update, run `git pull --ff-only` and the last command again.
+
+Your own build is signed with a different key, so Android won't install the APK from Releases over it, or the other way round. Switching means uninstalling first, which deletes your list, keys and sign-ins.
+
+</details>
 
 ### First listen
 

@@ -1,3 +1,4 @@
+import java.util.Properties
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -56,6 +57,11 @@ val buildReader = tasks.register<BuildReader>("buildReader") {
     output = layout.buildDirectory.dir("generated/reader")
 }
 
+/** A file outside the repository with storeFile, storePassword and keyAlias. Without it, release builds are unsigned. */
+val signing = providers.environmentVariable("READIFY_SIGNING").orNull?.let { path ->
+    Properties().apply { load(providers.fileContents(layout.projectDirectory.file(path)).asText.get().reader()) }
+}
+
 android {
     namespace = "io.github.nomadcxx.readify"
     compileSdk {
@@ -74,7 +80,21 @@ android {
         manifestPlaceholders["label"] = "Readify"
     }
 
+    signingConfigs {
+        if (signing != null) {
+            create("release") {
+                storeFile = file(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+        }
         // Tests on a phone uninstall what they tested, so they get an app of their own.
         create("device") {
             initWith(getByName("debug"))
