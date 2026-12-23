@@ -26,3 +26,20 @@ data class WordMark(
 )
 
 enum class ProviderId { SPEECHIFY, OPENAI_COMPAT, DEVICE }
+
+/** Where speech is now. The reader page rejects null, so [pageNumber] is left out when absent. */
+@Serializable
+data class ActiveSyncPosition(
+    val chunkIndex: Int,
+    val blockId: String,
+    val sentenceIndex: Int,
+    val sentenceEndIndex: Int,
+    /** Both word offsets count from the start of the block. They are equal when there are no timings. */
+    val wordStartInBlock: Int,
+    val wordEndInBlock: Int,
+    val chunkEndInBlock: Int,
+    val wordValue: String,
+    val currentTimeMs: Long,
+    val durationMs: Long,
+    val pageNumber: Int? = null,
+)
