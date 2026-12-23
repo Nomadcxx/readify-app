@@ -15,6 +15,37 @@ interface LoadedDocument {
   highlighter: DualLayerHighlighter;
 }
 
+/**
+ * The offset of the character drawn at (x, y), on either side of the caret, or
+ * null on blank space. A caret is a boundary between characters and is reported
+ * for points far from any text, so only the characters' own boxes can tell.
+ * Whole graphemes are measured: part of an emoji has no dependable box.
+ */
+function touchedOffset(caret: Range, x: number, y: number, lineHeight: number): number | null {
+  const node = caret.startContainer;
+  if (node.nodeType !== Node.TEXT_NODE) return null;
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(
+    (node as Text).data
+  );
+  const box = caret.cloneRange();
+
+  for (const offset of [caret.startOffset - 1, caret.startOffset]) {
+    const grapheme = graphemes.containing(offset);
+    if (!grapheme) continue;
+    box.setStart(node, grapheme.index);
+    box.setEnd(node, grapheme.index + grapheme.segment.length);
+    const touched = [...box.getClientRects()].some((rect) => {
+      // Half the leading above and below, so the gap between wrapped lines counts.
+      const slack = Math.max(0, lineHeight - rect.height) / 2;
+      return (
+        x >= rect.left && x <= rect.right && y >= rect.top - slack && y <= rect.bottom + slack
+      );
+    });
+    if (touched) return grapheme.index;
+  }
+  return null;
+}
+
 export function startReader(win: Window & { readifyHost?: ReadifyHost }): void {
   const host = win.readifyHost;
   if (!host) return;
@@ -78,8 +109,13 @@ export function startReader(win: Window & { readifyHost?: ReadifyHost }): void {
     const block = current.extracted.blocks.find((b) => b.element.contains(target));
     const caret = block && doc.caretRangeFromPoint(event.clientX, event.clientY);
     if (!caret || !block.element.contains(caret.startContainer)) return;
+    const lineHeight = parseFloat(win.getComputedStyle(block.element).lineHeight) || 0;
+    const offset = touchedOffset(caret, event.clientX, event.clientY, lineHeight);
+    if (offset === null) return;
+    caret.setStart(caret.startContainer, offset);
+    caret.collapse(true);
 
-    // The first spoken character at or after the caret, else the block's last.
+    // The first spoken character at or after the touched one, else the block's last.
     const { anchors } = block.textMap;
     const next = anchors.findIndex((a) => caret.comparePoint(a.node, a.offset) >= 0);
     send({

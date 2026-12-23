@@ -63,14 +63,35 @@ function openReader() {
   return { sent, send };
 }
 
-/** jsdom has no layout, so the caret under the finger is supplied by the test. */
-function tap(target: Element, node: Node, offset: number) {
+/**
+ * jsdom has no layout, so the tests supply one: every UTF-16 unit is 10px wide on
+ * a 20px line, wrapping after `perLine` units, with line boxes 30px apart. As a
+ * browser may, it gives no rect for a range that cuts a character in pieces.
+ */
+function layOut(perLine = 1000) {
+  (Range.prototype as any).getClientRects = function (this: Range) {
+    const text = this.startContainer.textContent!;
+    const whole = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text);
+    const cuts = (i: number) => i < text.length && whole.containing(i)!.index !== i;
+    if (cuts(this.startOffset) || cuts(this.endOffset)) return [];
+    const top = Math.floor(this.startOffset / perLine) * 30;
+    const left = (this.startOffset % perLine) * 10;
+    const right = left + (this.endOffset - this.startOffset) * 10;
+    return [{ left, right, top, bottom: top + 20, height: 20 }];
+  };
+}
+
+/**
+ * Taps at (x, y), where the browser would put the caret at `offset`. By default
+ * the point is on the left half of the character after the caret.
+ */
+function tap(target: Element, node: Node, offset: number, x = offset * 10 + 2, y = 10) {
   (document as any).caretRangeFromPoint = () => {
     const range = document.createRange();
     range.setStart(node, offset);
     return range;
   };
-  target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: x, clientY: y }));
 }
 
 const paragraphs = () => [...document.querySelectorAll('p')];
@@ -242,6 +263,57 @@ describe('reader page', () => {
 });
 
 describe('taps', () => {
+  beforeEach(() => layOut());
+
+  /** Loads one paragraph and returns a tap on it that yields the character sent, or null. */
+  function openParagraph(text: string) {
+    const { sent, send } = openReader();
+    send(loadText(text));
+    const p = paragraphs()[0];
+    return (offset: number, x?: number, y?: number): number | null => {
+      const before = sent.length;
+      tap(p, p.firstChild!, offset, x, y);
+      return sent.length > before ? sent.at(-1).charInBlock : null;
+    };
+  }
+
+  it('sends nothing for blank space inside a paragraph', () => {
+    const tapAt = openParagraph('Hello world');
+    expect(tapAt(11, 300)).toBeNull(); // far right of the line
+    expect(tapAt(4, 42, 60)).toBeNull(); // well below it
+  });
+
+  it('allows for the space between lines', () => {
+    const tapAt = openParagraph('Hello world');
+    paragraphs()[0].style.lineHeight = '30px';
+    expect(tapAt(4, 42, 24)).toBe(4);
+    expect(tapAt(4, 42, 26)).toBeNull();
+  });
+
+  it('reports the character under the finger on either half of it', () => {
+    const tapAt = openParagraph('Hello world');
+    expect(tapAt(4, 42)).toBe(4);
+    expect(tapAt(5, 48)).toBe(4); // right half of "o": the caret is after it
+    expect(tapAt(11, 108)).toBe(10); // right half of the last letter
+  });
+
+  it('handles the last and first characters of a wrapped line', () => {
+    layOut(6); // "Hello " / "world"
+    const tapAt = openParagraph('Hello world');
+    paragraphs()[0].style.lineHeight = '30px';
+    expect(tapAt(5, 48, 10)).toBe(4); // right half of "o", end of line one
+    expect(tapAt(6, 2, 40)).toBe(6); // left half of "w", start of line two
+    expect(tapAt(7, 8, 40)).toBe(6); // right half of "w"
+  });
+
+  it('handles characters made of several UTF-16 units', () => {
+    const tapAt = openParagraph('Hi 👍 👩‍🚀.');
+    expect(tapAt(3, 32)).toBe(3);
+    expect(tapAt(5, 48)).toBe(3); // right half of the thumb
+    expect(tapAt(6, 62)).toBe(6);
+    expect(tapAt(11, 108)).toBe(6); // right half of the astronaut
+  });
+
   it('reports the block and character tapped inside a paragraph', () => {
     const { sent, send } = openReader();
     send(loadText('Hello there.\n\nSecond one.'));
