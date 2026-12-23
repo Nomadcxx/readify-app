@@ -18,9 +18,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,6 +49,21 @@ import kotlin.math.ceil
 @Composable
 fun ActionIcon(icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) =
     IconButton(onClick, modifier.size(48.dp), enabled) { Icon(icon, label, Modifier.size(22.dp)) }
+
+/** Short messages, with Undo after removing something. */
+@Composable
+fun Notices(model: ReadifyViewModel, modifier: Modifier = Modifier) {
+    val ui by model.ui.collectAsState()
+    val host = remember { SnackbarHostState() }
+    LaunchedEffect(ui.notice) {
+        val notice = ui.notice ?: return@LaunchedEffect
+        val action = if (notice.removedId != null) "Undo" else null
+        val duration = if (action != null) SnackbarDuration.Long else SnackbarDuration.Short
+        val answer = host.showSnackbar(notice.text, action, duration = duration)
+        model.close(notice, isUndone = answer == SnackbarResult.ActionPerformed)
+    }
+    SnackbarHost(host, modifier) { Snackbar(it, shape = MaterialTheme.shapes.small) }
+}
 
 @Composable
 fun MainButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable RowScope.() -> Unit) =

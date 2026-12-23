@@ -1,6 +1,7 @@
 package io.github.nomadcxx.readify.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -14,6 +15,7 @@ import androidx.room.Transaction
 import androidx.room.migration.Migration
 import androidx.sqlite.SQLiteConnection
 import androidx.sqlite.execSQL
+import kotlinx.coroutines.flow.Flow
 
 /** [lastUsed] is a counter rather than a time, so changing the phone's clock cannot reorder documents. */
 @Entity(tableName = "documents")
@@ -25,6 +27,13 @@ data class DocumentRow(
     val positionChar: Int?,
     val lastUsed: Long,
     val url: String? = null,
+    @ColumnInfo(defaultValue = "0") val totalChars: Int = 0,
+    @ColumnInfo(defaultValue = "0") val readChars: Int = 0,
+    @ColumnInfo(defaultValue = "0") val isFinished: Boolean = false,
+    /** Its place in "Up next", lowest first. Null if it is not waiting there. */
+    val queuePlace: Long? = null,
+    /** Hidden while the user can still undo, then deleted. */
+    @ColumnInfo(defaultValue = "0") val isRemoved: Boolean = false,
 )
 
 /** The text in pieces, because Android cannot read a row over about 2 MB. */
@@ -95,25 +104,56 @@ interface DocumentDao {
     @Transaction
     suspend fun replace(document: DocumentRow, text: List<TextRow>, passages: List<PassageRow>) {
         val lastUsed = nextUse()
+        val queuePlace = find(document.id)?.queuePlace
         delete(document.id)
-        insert(document.copy(lastUsed = lastUsed))
+        insert(document.copy(lastUsed = lastUsed, queuePlace = queuePlace))
         insertText(text)
         insertPassages(passages)
     }
 
     @Query(
-        "UPDATE documents SET positionChunk = :chunk, positionBlock = :block, positionChar = :char, " +
+        "UPDATE documents SET positionChunk = :chunk, positionBlock = :block, positionChar = :char, isFinished = 0, " +
+            "readChars = (SELECT IFNULL(SUM(CASE WHEN chunkIndex < :chunk THEN LENGTH(text) ELSE :char - blockCharOffset END), 0) " +
+            "FROM passages WHERE documentId = :id AND chunkIndex <= :chunk), " +
             "lastUsed = (SELECT MAX(lastUsed) + 1 FROM documents) WHERE id = :id",
     )
     suspend fun setPosition(id: String, chunk: Int, block: String, char: Int)
 
+    /** Listening again starts from the beginning. */
+    @Query(
+        "UPDATE documents SET positionChunk = NULL, positionBlock = NULL, positionChar = NULL, " +
+            "isFinished = 1, readChars = totalChars WHERE id = :id",
+    )
+    suspend fun finish(id: String)
+
+    @Query("SELECT * FROM documents WHERE isRemoved = 0 ORDER BY lastUsed DESC")
+    fun all(): Flow<List<DocumentRow>>
+
+    @Query("UPDATE documents SET queuePlace = (SELECT IFNULL(MAX(queuePlace), 0) + 1 FROM documents) WHERE id = :id")
+    suspend fun queueLast(id: String)
+
+    @Query("UPDATE documents SET queuePlace = (SELECT IFNULL(MIN(queuePlace), 0) - 1 FROM documents) WHERE id = :id")
+    suspend fun queueFirst(id: String)
+
+    @Query("UPDATE documents SET queuePlace = NULL WHERE id = :id")
+    suspend fun unqueue(id: String)
+
+    @Query("SELECT id FROM documents WHERE queuePlace IS NOT NULL AND isRemoved = 0 AND id != :current ORDER BY queuePlace LIMIT 1")
+    suspend fun nextId(current: String): String?
+
+    @Query("UPDATE documents SET isRemoved = :isRemoved WHERE id = :id")
+    suspend fun setRemoved(id: String, isRemoved: Boolean)
+
+    @Query("DELETE FROM documents WHERE isRemoved = 1 AND id = IFNULL(:id, id)")
+    suspend fun deleteRemoved(id: String?)
+
     @Query("SELECT * FROM documents WHERE id = :id")
     suspend fun find(id: String): DocumentRow?
 
-    @Query("SELECT id FROM documents ORDER BY lastUsed DESC LIMIT 1")
+    @Query("SELECT id FROM documents WHERE isRemoved = 0 AND isFinished = 0 ORDER BY lastUsed DESC LIMIT 1")
     suspend fun latestId(): String?
 
-    @Query("SELECT id FROM documents WHERE url = :url ORDER BY lastUsed DESC LIMIT 1")
+    @Query("SELECT id FROM documents WHERE url = :url AND isRemoved = 0 ORDER BY lastUsed DESC LIMIT 1")
     suspend fun idOf(url: String): String?
 
     @Query("SELECT text FROM document_text WHERE documentId = :id ORDER BY part")
@@ -157,7 +197,7 @@ data class AudioSize(val keyHash: String, val byteLength: Long)
 
 @Database(
     entities = [DocumentRow::class, TextRow::class, PassageRow::class, AudioRow::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class ReadifyDatabase : RoomDatabase() {
@@ -168,11 +208,29 @@ abstract class ReadifyDatabase : RoomDatabase() {
     companion object {
         fun open(context: Context): ReadifyDatabase =
             Room.databaseBuilder(context, ReadifyDatabase::class.java, "readify.db")
-                .addMigrations(AddUrl)
+                .addMigrations(AddUrl, AddLibrary)
                 .build()
 
         private val AddUrl = object : Migration(1, 2) {
             override fun migrate(connection: SQLiteConnection) = connection.execSQL("ALTER TABLE documents ADD COLUMN url TEXT")
+        }
+
+        private val AddLibrary = object : Migration(2, 3) {
+            override fun migrate(connection: SQLiteConnection) {
+                for (column in listOf("totalChars", "readChars", "isFinished", "isRemoved")) {
+                    connection.execSQL("ALTER TABLE documents ADD COLUMN $column INTEGER NOT NULL DEFAULT 0")
+                }
+                connection.execSQL("ALTER TABLE documents ADD COLUMN queuePlace INTEGER")
+                connection.execSQL(
+                    "UPDATE documents SET totalChars = " +
+                        "(SELECT IFNULL(SUM(LENGTH(text)), 0) FROM passages WHERE documentId = documents.id)",
+                )
+                connection.execSQL(
+                    "UPDATE documents SET readChars = (SELECT IFNULL(SUM(CASE WHEN chunkIndex < positionChunk " +
+                        "THEN LENGTH(text) ELSE positionChar - blockCharOffset END), 0) FROM passages " +
+                        "WHERE documentId = documents.id AND chunkIndex <= positionChunk)",
+                )
+            }
         }
     }
 }

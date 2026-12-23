@@ -6,6 +6,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -14,6 +15,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -22,11 +25,16 @@ import io.github.nomadcxx.readify.FakeProvider
 import io.github.nomadcxx.readify.ReadifyApp
 import io.github.nomadcxx.readify.ShowWhenLocked
 import io.github.nomadcxx.readify.allowNotifications
+import io.github.nomadcxx.readify.data.ReadingPosition
 import io.github.nomadcxx.readify.data.Settings
+import io.github.nomadcxx.readify.data.StoredDocument
 import io.github.nomadcxx.readify.model.ProviderId
+import io.github.nomadcxx.readify.model.SpeechChunk
 import io.github.nomadcxx.readify.playback.PlaybackStatus
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -57,6 +65,11 @@ class PasteAndListenTest {
         allowNotifications()
         app.testProvider = provider
         app.testPage = { pages[it] }
+        runBlocking {
+            // Each test starts with an empty list.
+            app.documents.library().first().forEach { app.documents.remove(it.id) }
+            app.documents.deleteRemoved()
+        }
         app.settings.update { Settings(activeProvider = ProviderId.SPEECHIFY) }
         activity = ActivityScenario.launch(MainActivity::class.java)
     }
@@ -83,11 +96,24 @@ class PasteAndListenTest {
 
     private fun isShown(text: String) = compose.onAllNodes(hasText(text) or hasContentDescription(text)).fetchSemanticsNodes().isNotEmpty()
 
+    private fun click(label: String) = compose.onNode(hasText(label) or hasContentDescription(label)).performClick()
+
+    private fun goHome() {
+        waitUntil("a screen") { isShown(ADD) || isShown("Back to your list") || isShown("Close page") }
+        if (isShown("Close page")) click("Close page")
+        waitUntil("a screen") { isShown(ADD) || isShown("Back to your list") }
+        if (isShown("Back to your list")) click("Back to your list")
+        waitUntil("the list") { isShown("Paste") }
+    }
+
+    private fun newText() {
+        goHome()
+        click(ADD)
+        waitUntil("the text field") { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
+    }
+
     private fun listenTo(text: String) {
-        // The app opens the last document, if an earlier test left one.
-        waitUntil("a screen") { isShown("New text") || isShown("Listen") }
-        Thread.sleep(500)
-        if (isShown("New text")) compose.onNodeWithContentDescription("New text").performClick()
+        newText()
         compose.onNode(hasSetTextAction()).performTextReplacement(text)
         compose.onNodeWithText("Listen").performClick()
     }
@@ -239,9 +265,7 @@ class PasteAndListenTest {
     }
 
     private fun openLink(url: String) {
-        waitUntil("a screen") { isShown("New text") || isShown("Listen") }
-        Thread.sleep(500)
-        if (isShown("New text")) compose.onNodeWithContentDescription("New text").performClick()
+        newText()
         compose.onNode(hasSetTextAction()).performTextReplacement(url)
         compose.onNodeWithText("Open page").performClick()
     }
@@ -275,7 +299,7 @@ class PasteAndListenTest {
         compose.onNodeWithContentDescription("Open web page").performClick()
         waitUntil("the article") { isShown("Listen") }
         compose.onNodeWithText("Listen").performClick()
-        waitUntil("the reader") { isShown("New text") }
+        waitUntil("the reader") { isShown("Back to your list") }
         assertEquals(id, state.documentId)
     }
 
@@ -341,7 +365,7 @@ class PasteAndListenTest {
         activity.close()
         val intent = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).putExtra(Intent.EXTRA_TEXT, "Shared words.")
         activity = ActivityScenario.launch(intent)
-        waitUntil("the last document") { isShown("Continue listening") }
+        waitUntil("the last document") { state.documentId != null }
         assertTrue(isShown("Shared words."))
     }
 
@@ -350,6 +374,141 @@ class PasteAndListenTest {
         send(Intent.ACTION_PROCESS_TEXT, Intent.EXTRA_PROCESS_TEXT, "Selected words.")
         waitUntil("the text") { isShown("Selected words.") }
         assertEquals("nothing is read before Listen", 0, provider.requests.get())
+    }
+
+    /** Saved without the reader, so that the list has something in it. */
+    private fun save(vararg titles: String, passages: Int = 1) = runBlocking {
+        for (title in titles) {
+            val chunks = List(passages) { SpeechChunk(it, "blk-$it", 0, 0, 0, "$title has a few words to read.") }
+            app.documents.save(StoredDocument(title, title, chunks.joinToString("\n\n") { it.text }, chunks, null))
+        }
+    }
+
+    private fun library() = runBlocking { app.documents.library().first() }
+
+    private fun queue() = library().filter { it.queuePlace != null }.sortedBy { it.queuePlace }.map { it.id }
+
+    private fun menu(title: String, choice: String) {
+        click("More for $title")
+        waitUntil("the menu") { isShown(choice) }
+        click(choice)
+        waitUntil("the menu to go") { !isShown(choice) }
+    }
+
+    @Test
+    fun removesAnItemFromItsMenuAndBringsItBack() {
+        save("Owls", "Bats")
+        waitUntil("the list") { isShown("Owls") && isShown("Bats") }
+        menu("Owls", "Remove")
+        waitUntil("it to go") { !isShown("Owls") }
+        assertEquals(listOf("Bats"), library().map { it.id })
+        click("Undo")
+        waitUntil("it to come back") { isShown("Owls") }
+
+        compose.onNodeWithText("Owls").performTouchInput { swipeLeft() }
+        waitUntil("it to go") { !isShown("Owls") }
+        click("Undo")
+        waitUntil("it to come back") { isShown("Owls") }
+
+        menu("Owls", "Remove")
+        waitUntil("Undo") { isShown("Undo") }
+        waitUntil("Undo to go") { !isShown("Undo") }
+        waitUntil("it to be deleted") { runBlocking { app.documents.load("Owls") } == null }
+    }
+
+    @Test
+    fun removingWhatIsReadStopsItAndLeavesTheReader() {
+        startPlaying("Something nobody wants to hear any more of, after a few words of it have been read.")
+        click("Remove")
+        waitUntil("the list") { isShown("Your list is empty") }
+        assertEquals(null, state.documentId)
+        assertTrue(isShown("Undo"))
+    }
+
+    @Test
+    fun theQueuePlaysOnAndTheReaderFollows() {
+        save("Owls", "Bats")
+        waitUntil("the list") { isShown("Owls") }
+        menu("Bats", "Add to Up next")
+        waitUntil("the queue") { isShown("Up next") }
+        menu("Owls", "Play next")
+        waitUntil("the order") { queue() == listOf("Owls", "Bats") }
+
+        startPlaying("Two words.")
+        waitUntil("the next") { state.documentId == "Owls" && state.status == PlaybackStatus.Playing }
+        waitUntil("its text") { eval("document.body.innerText").contains("Owls has a few") }
+        // Leaving one that is not wanted goes on with the queue too.
+        click("Remove")
+        waitUntil("the one after") { state.documentId == "Bats" && state.status == PlaybackStatus.Playing }
+        waitUntil("its text") { eval("document.body.innerText").contains("Bats has a few") }
+        waitUntil("the end") { library().single { it.id == "Bats" }.isFinished && state.status == PlaybackStatus.Paused }
+        assertEquals(emptyList<String>(), queue())
+        goHome()
+        waitUntil("the list") { isShown("Finished") }
+    }
+
+    @Test
+    fun theQueuePlaysOnWithTheAppOutOfSight() {
+        save("Owls")
+        runBlocking { app.documents.enqueue("Owls") }
+        startPlaying("A few words that end soon.")
+        activity.moveToState(Lifecycle.State.CREATED)
+        waitUntil("the next") { state.documentId == "Owls" && state.status == PlaybackStatus.Playing }
+        waitUntil("a few words") { (state.position?.charInBlock ?: 0) > 5 }
+        assertTrue(!state.startRefused)
+    }
+
+    @Test
+    fun anotherArticleWaitsWhileOneIsPlaying() {
+        val url = "https://owls.invalid/p/later"
+        answerWith(url, "<article><h1>How owls fly</h1>${"<p>${"Owls fly without any sound at all. ".repeat(8)}</p>".repeat(4)}</article>")
+        startPlaying("One paragraph with a good many words in it. ".repeat(12))
+        val id = state.documentId
+        send(Intent.ACTION_SEND, Intent.EXTRA_TEXT, url)
+        waitUntil("the choice") { isShown("Play later") }
+        assertEquals(id, state.documentId)
+        assertEquals(PlaybackStatus.Playing, state.status)
+        click("Play later")
+        waitUntil("the queue") { queue().size == 1 }
+
+        val later = queue().single()
+        click("Play now")
+        waitUntil("the article") { state.documentId == later && state.status == PlaybackStatus.Playing }
+        waitUntil("the queue to be empty") { queue().isEmpty() }
+        assertTrue(library().single { it.id == id }.readChars > 0)
+    }
+
+    @Test
+    fun goesOnFromTheListWhereItStopped() {
+        save("Owls", passages = 4)
+        runBlocking { app.documents.savePosition("Owls", ReadingPosition(2, "blk-2", 0)) }
+        waitUntil("the list") { isShown("Play Owls") }
+        click("Play Owls")
+        waitUntil("playback") { state.documentId == "Owls" && state.status == PlaybackStatus.Playing }
+        assertEquals(2, state.position?.chunkIndex)
+        click("Pause Owls")
+        waitUntil("the pause") { state.status == PlaybackStatus.Paused }
+        compose.onNode(hasText("Owls") and hasClickAction() and !hasText("Pasted text")).performClick()
+        waitUntil("the reader") { isShown("Back to your list") }
+        assertEquals("Owls", state.documentId)
+    }
+
+    @Test
+    fun anArticleThatChangedStaysOneItemAndKeepsItsPlace() {
+        val url = "https://owls.invalid/p/changing"
+        val text = "<p>${"Owls fly without any sound at all. ".repeat(20)}</p>"
+        answerWith(url, "<article><h1>How owls fly</h1>${text.repeat(4)}</article>")
+        send(Intent.ACTION_SEND, Intent.EXTRA_TEXT, url)
+        waitUntil("the reader") { isShown("Play") && library().size == 1 }
+        val id = library().single().id
+        waitUntil("the article") { state.documentId == id }
+        instrumentation.runOnMainSync { app.engine.next() }
+        val place = state.position
+        answerWith(url, "<article><h1>How owls fly</h1>${text.repeat(6)}</article>")
+        send(Intent.ACTION_SEND, Intent.EXTRA_TEXT, url)
+        waitUntil("the longer article") { library().single().totalChars > 4_000 && state.totalChars > 4_000 }
+        assertEquals(id, library().single().id)
+        assertEquals(place, state.position)
     }
 
     @Test
@@ -366,5 +525,9 @@ class PasteAndListenTest {
         compose.onNodeWithText("Listen anyway").performClick()
         waitUntil("playback") { state.status == PlaybackStatus.Playing }
         assertTrue(provider.requests.get() in 1..3)
+    }
+
+    private companion object {
+        const val ADD = "Add a link or text"
     }
 }

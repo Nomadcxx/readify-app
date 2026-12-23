@@ -2,6 +2,7 @@ package io.github.nomadcxx.readify.data
 
 import android.database.sqlite.SQLiteDatabase
 import io.github.nomadcxx.readify.model.SpeechChunk
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -70,7 +71,7 @@ class DocumentStoreTest {
         database.close()
         val file = RuntimeEnvironment.getApplication().getDatabasePath("readify.db").path
         SQLiteDatabase.openDatabase(file, null, SQLiteDatabase.OPEN_READWRITE).use {
-            it.execSQL("ALTER TABLE documents DROP COLUMN url")
+            for (column in LIBRARY_COLUMNS + "url") it.execSQL("ALTER TABLE documents DROP COLUMN $column")
             it.execSQL("DROP TABLE room_master_table")
             it.version = 1
         }
@@ -79,6 +80,83 @@ class DocumentStoreTest {
         store = RoomDocumentStore(database)
 
         assertEquals(document("a", ReadingPosition(1, "block-1", 4)), store.load("a"))
+    }
+
+    @Test
+    fun articlesSavedBeforeTheListShowTheirProgress() = runBlocking {
+        store.save(document("a", ReadingPosition(1, "block-1", 4)))
+        store.save(document("b"))
+        val before = store.library().first()
+        database.close()
+        val file = RuntimeEnvironment.getApplication().getDatabasePath("readify.db").path
+        SQLiteDatabase.openDatabase(file, null, SQLiteDatabase.OPEN_READWRITE).use {
+            for (column in LIBRARY_COLUMNS) it.execSQL("ALTER TABLE documents DROP COLUMN $column")
+            it.execSQL("DROP TABLE room_master_table")
+            it.version = 2
+        }
+
+        database = open()
+        store = RoomDocumentStore(database)
+
+        assertEquals(before, store.library().first())
+        assertEquals(listOf(0 to 20, 14 to 20), before.map { it.readChars to it.totalChars })
+    }
+
+    private suspend fun ids() = store.library().first().map { it.id }
+
+    private suspend fun queue() = store.library().first().filter { it.queuePlace != null }.sortedBy { it.queuePlace }.map { it.id }
+
+    @Test
+    fun progressFollowsThePositionUntilTheEnd() = runBlocking {
+        store.save(document("a"))
+        store.savePosition("a", ReadingPosition(1, "block-1", 4))
+        assertEquals(14, store.library().first().single().readChars)
+
+        store.finish("a")
+        store.library().first().single().let { assertEquals(true to 20, it.isFinished to it.readChars) }
+        assertNull("it starts from the beginning next time", store.load("a")?.position)
+        assertNull("nothing to go on with", store.latest())
+
+        store.savePosition("a", ReadingPosition(0, "block-0", 3))
+        store.library().first().single().let { assertEquals(false to 3, it.isFinished to it.readChars) }
+    }
+
+    @Test
+    fun theQueueKeepsItsOrder() = runBlocking {
+        for (id in listOf("a", "b", "c")) store.save(document(id))
+        store.enqueue("a")
+        store.enqueue("b")
+        store.enqueue("c", first = true)
+        assertEquals(listOf("c", "a", "b"), queue())
+        assertEquals("a", store.next("c")?.id)
+
+        store.save(document("a"))
+        assertEquals("an article saved again keeps its place", listOf("c", "a", "b"), queue())
+        store.dequeue("c")
+        assertEquals("a", store.next("c")?.id)
+    }
+
+    @Test
+    fun aRemovedDocumentCanComeBackUntilItIsDeleted() = runBlocking {
+        for (id in listOf("a", "b")) store.save(document(id).copy(url = "https://example.com/$id"))
+        store.enqueue("b")
+        store.remove("b")
+        assertEquals(listOf("a"), ids())
+        assertEquals("a", store.latest()?.id)
+        assertNull(store.next("a"))
+        assertNull(store.findByUrl("https://example.com/b"))
+
+        store.restore("b")
+        assertEquals(listOf("b", "a"), ids())
+        assertEquals("b", store.next("a")?.id)
+
+        store.remove("b")
+        store.deleteRemoved("a")
+        assertEquals(listOf("a"), ids())
+        store.deleteRemoved()
+        store.restore("b")
+        assertEquals(listOf("a"), ids())
+        assertNull(store.load("b"))
     }
 
     @Test
@@ -113,5 +191,9 @@ class DocumentStoreTest {
         store.save(long)
 
         assertEquals(long, store.load("long"))
+    }
+
+    private companion object {
+        val LIBRARY_COLUMNS = listOf("totalChars", "readChars", "isFinished", "queuePlace", "isRemoved")
     }
 }

@@ -12,6 +12,7 @@ import androidx.media3.test.utils.FakeRenderer
 import io.github.nomadcxx.readify.data.AudioCache
 import io.github.nomadcxx.readify.data.CacheKey
 import io.github.nomadcxx.readify.data.DocumentStore
+import io.github.nomadcxx.readify.data.LibraryItem
 import io.github.nomadcxx.readify.data.ReadingPosition
 import io.github.nomadcxx.readify.data.StoredDocument
 import io.github.nomadcxx.readify.model.ProviderId
@@ -28,6 +29,7 @@ import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -60,6 +62,32 @@ class PlaybackEngineTest {
             saved += position
             documents[id] = documents.getValue(id).copy(position = position)
         }
+
+        val queue = mutableListOf<String>()
+        val finished = mutableListOf<String>()
+
+        override fun library() = emptyFlow<List<LibraryItem>>()
+
+        override suspend fun finish(id: String) {
+            finished += id
+            documents[id] = documents.getValue(id).copy(position = null)
+        }
+
+        override suspend fun enqueue(id: String, first: Boolean) {
+            queue += id
+        }
+
+        override suspend fun dequeue(id: String) {
+            queue -= id
+        }
+
+        override suspend fun next(current: String) = queue.firstOrNull { it != current }?.let { documents[it] }
+
+        override suspend fun remove(id: String) = Unit
+
+        override suspend fun restore(id: String) = Unit
+
+        override suspend fun deleteRemoved(id: String?) = Unit
     }
 
     private object NoCache : AudioCache {
@@ -297,6 +325,68 @@ class PlaybackEngineTest {
         pass(11_000)
 
         assertEquals(2, documents.saved.size)
+    }
+
+    private fun queue(id: String, passages: List<SpeechChunk> = chunks.take(1)) {
+        documents.documents[id] = StoredDocument(id, id, "", passages, null)
+        documents.queue += id
+    }
+
+    @Test
+    fun theNextInTheQueueFollowsTheEnd() {
+        queue("second")
+        queue("third")
+        val engine = engine(FakeProvider(seconds = 1), startOf(7))
+        engine.playUntilPlaying()
+
+        engine.waitFor("the second") { it.documentId == "second" && it.status == PlaybackStatus.Playing }
+        assertEquals(listOf("doc"), documents.finished)
+        assertEquals(listOf("third"), documents.queue)
+
+        engine.waitFor("the end of the third") { it.documentId == "third" && it.status == PlaybackStatus.Paused }
+        pass(100)
+        assertEquals(listOf("doc", "second", "third"), documents.finished)
+        assertEquals(emptyList<String>(), documents.queue)
+        assertEquals(startOf(0), engine.state.value.position)
+
+        // Closing it must not make it look unheard.
+        documents.saved.clear()
+        engine.stop()
+        pass(50)
+        assertEquals(emptyList<ReadingPosition>(), documents.saved)
+    }
+
+    @Test
+    fun aLongTextInTheQueueWaitsForTheUserToAgree() {
+        queue("long", List(60) { SpeechChunk(it, "blk-$it", 0, 0, 0, "x".repeat(1_000)) })
+        val provider = FakeProvider(seconds = 1)
+        val engine = engine(provider, startOf(7))
+        engine.playUntilPlaying()
+
+        engine.waitFor("the long text") { it.documentId == "long" }
+        pass(500)
+        assertEquals(PlaybackStatus.Paused, engine.state.value.status)
+        assertEquals(listOf(chunks[7].text), provider.texts)
+    }
+
+    @Test
+    fun skippingGoesOnWithTheQueueOnlyWhilePlaying() {
+        queue("second")
+        val engine = engine(FakeProvider())
+        assertEquals(false, runBlocking { engine.skipToNext() })
+        engine.playUntilPlaying()
+
+        assertEquals(true, runBlocking { engine.skipToNext() })
+        engine.waitFor("the second") { it.documentId == "second" && it.status == PlaybackStatus.Playing }
+        assertEquals("a skipped text was not heard to the end", emptyList<String>(), documents.finished)
+    }
+
+    @Test
+    fun onlyLookingAtADocumentChangesNothing() {
+        val engine = engine(FakeProvider())
+        engine.stop()
+        pass(50)
+        assertEquals(emptyList<ReadingPosition>(), documents.saved)
     }
 
     @Test

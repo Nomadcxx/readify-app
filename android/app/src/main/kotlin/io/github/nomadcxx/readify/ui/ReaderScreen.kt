@@ -25,6 +25,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,25 +69,35 @@ import kotlinx.coroutines.launch
 fun ReaderScreen(model: ReadifyViewModel) {
     val ui by model.ui.collectAsState()
     val playback by model.playback.collectAsState()
+    val library by model.library.collectAsState()
     var rebuilt by remember { mutableIntStateOf(0) }
+    val open = ui.open
+    val isCurrent = playback.documentId == open?.id
+    val isQueued = library?.find { it.id == open?.id }?.queuePlace != null
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            ActionIcon(Icons.Back, "New text") { model.show(Screen.PASTE) }
+            ActionIcon(Icons.Back, "Back to your list") { model.show(Screen.HOME) }
             Spacer(Modifier.weight(1f))
-            ui.open?.url?.let { url -> ActionIcon(Icons.Web, "Open web page") { model.openPage(url) } }
+            if (open != null && !open.isNew && !(isCurrent && playback.wantsSound)) {
+                if (isQueued) ActionIcon(Icons.Queued, "Take out of Up next") { model.dequeue(open.id) }
+                else ActionIcon(Icons.Queue, "Add to Up next") { model.enqueue(open.id) }
+            }
+            open?.url?.let { url -> ActionIcon(Icons.Web, "Open web page") { model.openPage(url) } }
+            if (open != null && !open.isNew) ActionIcon(Icons.Remove, "Remove") { model.remove(open.id, open.title) }
             ActionIcon(Icons.Settings, "Settings") { model.show(Screen.SETTINGS) }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            key(rebuilt) { ReaderPage(model, ui.following, onCrashed = { rebuilt++ }) }
+            key(rebuilt, open?.id) { ReaderPage(model, ui.following, onCrashed = { rebuilt++ }) }
+            Notices(model, Modifier.align(Alignment.BottomCenter))
         }
-        PlayerCard(
-                model,
-                // Until a new text is ready the player still holds the last one, which Play must not start.
-                if (playback.documentId == ui.open?.id) playback else PlaybackState(speed = playback.speed),
-            )
+        if (ui.isBeside && !isCurrent && open != null) {
+            BesideCard(playback, isQueued, onPlay = { model.playItem(open.id) }, onQueue = { model.enqueue(open.id) })
+        } else {
+            // Until a new text is ready the player still holds the last one, which Play must not start.
+            PlayerCard(model, if (isCurrent) playback else PlaybackState(speed = playback.speed))
+        }
     }
-    ui.costWarningChars?.let { CostWarning(it, model::answerCostWarning) }
 }
 
 @Composable
@@ -127,6 +138,28 @@ private fun ReaderPage(model: ReadifyViewModel, following: Boolean, onCrashed: (
                 Spacer(Modifier.width(8.dp))
                 Text("Follow Reading")
             }
+        }
+    }
+}
+
+/** Opening an article does not stop the one being heard, so the user says what happens. */
+@Composable
+private fun BesideCard(playback: PlaybackState, isQueued: Boolean, onPlay: () -> Unit, onQueue: () -> Unit) = Surface(
+    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+    MaterialTheme.shapes.large,
+    shadowElevation = 12.dp,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+) {
+    Column(Modifier.padding(16.dp), Arrangement.spacedBy(14.dp)) {
+        if (playback.documentId != null) {
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                Text(if (playback.wantsSound) "You're listening to" else "You were listening to", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text(playback.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onPlay, Modifier.weight(1f).heightIn(min = 56.dp), shape = MaterialTheme.shapes.medium) { Text("Play now") }
+            MainButton(onQueue, Modifier.weight(1f), enabled = !isQueued) { Text(if (isQueued) "In Up next" else "Play later") }
         }
     }
 }
@@ -248,7 +281,7 @@ private fun VoiceButton(name: String, detail: String, onClick: () -> Unit) = Sur
 @Composable
 private fun Transport(model: ReadifyViewModel, playback: PlaybackState, onSpeed: () -> Unit) {
     val status = playback.status
-    val wantsSound = status == PlaybackStatus.Playing || status is PlaybackStatus.Buffering
+    val wantsSound = playback.wantsSound
     val askForNotifications = rememberNotificationRequest()
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
@@ -288,7 +321,7 @@ private fun Transport(model: ReadifyViewModel, playback: PlaybackState, onSpeed:
 }
 
 @Composable
-private fun CostWarning(chars: Int, answer: (Boolean) -> Unit) = AlertDialog(
+fun CostWarning(chars: Int, answer: (Boolean) -> Unit) = AlertDialog(
     onDismissRequest = { answer(false) },
     title = { Text("This is a long text") },
     text = {

@@ -1,6 +1,8 @@
 package io.github.nomadcxx.readify.data
 
 import io.github.nomadcxx.readify.model.SpeechChunk
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /** A place in the document, not a time in the audio, so it survives changes of voice and speed. */
 data class ReadingPosition(val chunkIndex: Int, val blockId: String, val charInBlock: Int)
@@ -15,13 +17,27 @@ data class StoredDocument(
     val url: String? = null,
 )
 
+/** A saved document without its text, for the list. */
+data class LibraryItem(
+    val id: String,
+    val title: String,
+    val url: String?,
+    val totalChars: Int,
+    val readChars: Int,
+    val isFinished: Boolean,
+    val queuePlace: Long?,
+)
+
 interface DocumentStore {
-    /** Replaces any document with the same ID, position included. */
+    /** Everything saved, the last used first. */
+    fun library(): Flow<List<LibraryItem>>
+
+    /** Replaces any document with the same ID, position included. It keeps its place in the queue. */
     suspend fun save(document: StoredDocument)
 
     suspend fun load(id: String): StoredDocument?
 
-    /** The document most recently saved or read. */
+    /** The document most recently saved or read, unless it was heard to the end. */
     suspend fun latest(): StoredDocument?
 
     /** The last article saved from that address. */
@@ -29,10 +45,33 @@ interface DocumentStore {
 
     /** Does nothing if the document is not stored. */
     suspend fun savePosition(id: String, position: ReadingPosition)
+
+    /** The document was heard to the end. */
+    suspend fun finish(id: String)
+
+    /** Puts it at the end of the queue, or at the front. */
+    suspend fun enqueue(id: String, first: Boolean = false)
+
+    suspend fun dequeue(id: String)
+
+    /** What to play after [current]. */
+    suspend fun next(current: String): StoredDocument?
+
+    /** Hides it until [restore] or [deleteRemoved]. */
+    suspend fun remove(id: String)
+
+    suspend fun restore(id: String)
+
+    /** Deletes [id] if it was removed, or everything that was. */
+    suspend fun deleteRemoved(id: String? = null)
 }
 
 class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
     private val documents = database.documents()
+
+    override fun library(): Flow<List<LibraryItem>> = documents.all().map { rows ->
+        rows.map { LibraryItem(it.id, it.title, it.url, it.totalChars, it.readChars, it.isFinished, it.queuePlace) }
+    }
 
     override suspend fun save(document: StoredDocument) = documents.replace(
         DocumentRow(
@@ -43,6 +82,12 @@ class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
             positionChar = document.position?.charInBlock,
             lastUsed = 0,
             url = document.url,
+            totalChars = document.chunks.sumOf { it.text.length },
+            readChars = document.position?.let { position ->
+                document.chunks.filter { it.chunkIndex <= position.chunkIndex }.sumOf {
+                    if (it.chunkIndex < position.chunkIndex) it.text.length else position.charInBlock - it.blockCharOffset
+                }
+            } ?: 0,
         ),
         parts(document.text).mapIndexed { i, text -> TextRow(document.id, i, text) },
         document.chunks.map {
@@ -81,6 +126,20 @@ class RoomDocumentStore(database: ReadifyDatabase) : DocumentStore {
 
     override suspend fun savePosition(id: String, position: ReadingPosition) =
         documents.setPosition(id, position.chunkIndex, position.blockId, position.charInBlock)
+
+    override suspend fun finish(id: String) = documents.finish(id)
+
+    override suspend fun enqueue(id: String, first: Boolean) = if (first) documents.queueFirst(id) else documents.queueLast(id)
+
+    override suspend fun dequeue(id: String) = documents.unqueue(id)
+
+    override suspend fun next(current: String): StoredDocument? = documents.nextId(current)?.let { load(it) }
+
+    override suspend fun remove(id: String) = documents.setRemoved(id, true)
+
+    override suspend fun restore(id: String) = documents.setRemoved(id, false)
+
+    override suspend fun deleteRemoved(id: String?) = documents.deleteRemoved(id)
 
     /** Never cuts between the two halves of an emoji: SQLite would replace each half. */
     private fun parts(text: String): List<String> = buildList {

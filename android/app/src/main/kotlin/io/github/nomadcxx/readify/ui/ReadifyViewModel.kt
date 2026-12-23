@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.nomadcxx.readify.ReadifyApp
+import io.github.nomadcxx.readify.data.LibraryItem
 import io.github.nomadcxx.readify.data.ReadingPosition
 import io.github.nomadcxx.readify.data.Settings
 import io.github.nomadcxx.readify.data.StoredDocument
@@ -11,6 +12,7 @@ import io.github.nomadcxx.readify.data.VoiceSettings
 import io.github.nomadcxx.readify.model.ProviderId
 import io.github.nomadcxx.readify.net.EndpointVerdict
 import io.github.nomadcxx.readify.net.isLocalNetworkGranted
+import io.github.nomadcxx.readify.playback.COST_WARNING_CHARS
 import io.github.nomadcxx.readify.playback.PlaybackState
 import io.github.nomadcxx.readify.playback.PlaybackStatus
 import io.github.nomadcxx.readify.reader.Article
@@ -27,15 +29,19 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
 /** [STARTING] shows nothing, for the moment it takes to find what was read last. */
-enum class Screen { STARTING, PASTE, READER, BROWSER, SETTINGS }
+enum class Screen { STARTING, HOME, PASTE, READER, BROWSER, SETTINGS }
 
 /** What the reader page shows. [isNew] until the page has cut it into passages and it is saved. */
 data class OpenText(
@@ -48,6 +54,9 @@ data class OpenText(
     val andPlay: Boolean = true,
 )
 
+/** [removedId] can still be brought back. */
+class Notice(val text: String, val removedId: String? = null)
+
 data class UiState(
     val screen: Screen = Screen.STARTING,
     val open: OpenText? = null,
@@ -57,7 +66,11 @@ data class UiState(
     val pageRequest: Int = 0,
     /** The page was shared to be heard, so it stays covered unless the user has to do something on it. */
     val isPageCovered: Boolean = false,
-    val beforePage: Screen = Screen.PASTE,
+    val beforePage: Screen = Screen.HOME,
+    val beforeSettings: Screen = Screen.HOME,
+    /** [open] is only being looked at, while something else plays. */
+    val isBeside: Boolean = false,
+    val notice: Notice? = null,
     /** Shown on the paste screen. */
     val pasteProblem: String? = null,
     /** Asks before spending on a long document. */
@@ -75,7 +88,6 @@ data class SettingsForm(
 
 data class SettingsResult(val message: String, val needsLocalPermission: Boolean = false, val saved: Boolean = false)
 
-const val COST_WARNING_CHARS = 50_000
 const val LOCAL_NETWORK_REFUSED = "Readify isn't allowed to reach your local network"
 
 class ReadifyViewModel(application: Application) : AndroidViewModel(application) {
@@ -92,30 +104,120 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
     val playback: StateFlow<PlaybackState> = engine.state
     val settings: StateFlow<Settings> = app.settings.settings
 
+    /** Null until it has been read. */
+    val library: StateFlow<List<LibraryItem>?> = app.documents.library().stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     init {
         viewModelScope.launch {
             try {
+                app.documents.deleteRemoved()
                 openLast()
             } finally {
-                mutableUi.update { if (it.screen == Screen.STARTING) it.copy(screen = Screen.PASTE) else it }
+                mutableUi.update { if (it.screen == Screen.STARTING) it.copy(screen = Screen.HOME) else it }
             }
         }
+        viewModelScope.launch { followQueue() }
     }
 
     private suspend fun openLast() {
         engine.setSpeed(settings.value.speed)
-        val document = engine.state.value.documentId?.let { app.documents.load(it) } ?: app.documents.latest() ?: return
+        // Playback goes on without a screen, so there may be something to come back to.
+        val current = engine.state.value.documentId?.let { app.documents.load(it) }
+        if (current != null) {
+            mutableUi.update {
+                if (it.screen == Screen.STARTING) it.copy(screen = Screen.READER, open = current.toOpenText()) else it
+            }
+            return
+        }
+        val latest = app.documents.latest() ?: return
         engine.setVoice(app.voice())
         // Something shared may already have been opened.
-        if (ui.value.open != null) return
-        engine.open(document.id)
-        mutableUi.update {
-            if (it.open != null) it
-            else it.copy(screen = if (it.screen == Screen.STARTING) Screen.READER else it.screen, open = document.toOpenText())
+        if (ui.value.open == null && playback.value.documentId == null) engine.open(latest.id)
+    }
+
+    /** Shows the next text when the reader's own has ended and the queue goes on. */
+    private suspend fun followQueue() {
+        var heard = playback.value.documentId
+        playback.map { it.documentId }.distinctUntilChanged().collect { id ->
+            if (id == null) return@collect
+            val before = heard
+            heard = id
+            if (before == null || before == id || ui.value.open?.id != before) return@collect
+            val next = app.documents.load(id)?.toOpenText() ?: return@collect
+            mutableUi.update { if (it.open?.id == before) it.copy(open = next, isBeside = false, following = true) else it }
         }
     }
 
-    fun show(screen: Screen) = mutableUi.update { it.copy(screen = screen, pasteProblem = null) }
+    fun show(screen: Screen) = mutableUi.update {
+        val isFromMain = it.screen in setOf(Screen.HOME, Screen.PASTE, Screen.READER)
+        val before = if (screen == Screen.SETTINGS && isFromMain) it.screen else it.beforeSettings
+        it.copy(screen = screen, beforeSettings = before, pasteProblem = null)
+    }
+
+    /** Does not interrupt anything else that is playing. */
+    fun openItem(id: String) {
+        viewModelScope.launch { app.documents.load(id)?.let { present(it, andPlay = false) } }
+    }
+
+    private suspend fun present(document: StoredDocument, andPlay: Boolean, screen: Screen = Screen.READER) {
+        val isBeside = !andPlay && playback.value.wantsSound && playback.value.documentId != document.id
+        if (!isBeside) {
+            engine.setVoice(app.voice())
+            engine.open(document.id)
+        }
+        mutableUi.update { it.copy(screen = screen, open = document.toOpenText(), isBeside = isBeside, following = true) }
+        if (andPlay) play()
+    }
+
+    /** Plays or pauses it without leaving the screen. */
+    fun playItem(id: String) {
+        if (playback.value.documentId == id) return if (playback.value.wantsSound) pause() else play()
+        viewModelScope.launch {
+            engine.setVoice(app.voice())
+            engine.open(id)
+            if (playback.value.documentId == id) play()
+        }
+    }
+
+    fun enqueue(id: String, first: Boolean = false) {
+        viewModelScope.launch {
+            app.documents.enqueue(id, first)
+            notify(Notice(if (first) "Plays next" else "Added to Up next"))
+        }
+    }
+
+    fun dequeue(id: String) {
+        viewModelScope.launch { app.documents.dequeue(id) }
+    }
+
+    /** If it is playing, the queue goes on. */
+    fun remove(id: String, title: String) {
+        viewModelScope.launch {
+            app.documents.remove(id)
+            val goesOn = playback.value.documentId == id && engine.skipToNext()
+            if (playback.value.documentId == id) engine.stop()
+            if (!goesOn) {
+                mutableUi.update {
+                    if (it.open?.id != id) it
+                    else it.copy(screen = if (it.screen == Screen.READER) Screen.HOME else it.screen, open = null, isBeside = false)
+                }
+            }
+            notify(Notice("Removed “${title.take(NOTICE_TITLE_CHARS).trim()}${if (title.length > NOTICE_TITLE_CHARS) "…" else ""}”", id))
+        }
+    }
+
+    private suspend fun notify(notice: Notice) {
+        val before = ui.value.notice
+        mutableUi.update { it.copy(notice = notice) }
+        // Its Undo is gone from the screen. Another Remove of the same item starts afresh.
+        before?.removedId?.takeIf { it != notice.removedId }?.let { app.documents.deleteRemoved(it) }
+    }
+
+    fun close(notice: Notice, isUndone: Boolean) {
+        mutableUi.update { if (it.notice === notice) it.copy(notice = null) else it }
+        val id = notice.removedId ?: return
+        viewModelScope.launch { if (isUndone) app.documents.restore(id) else app.documents.deleteRemoved(id) }
+    }
 
     fun setDraft(text: String) {
         mutableDraft.value = text
@@ -130,6 +232,7 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
                 screen = Screen.READER,
                 open = OpenText(UUID.randomUUID().toString(), title, text, isNew = true),
                 pasteProblem = null,
+                isBeside = false,
             )
         }
     }
@@ -142,7 +245,7 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
             isPageCovered = isCovered,
             beforePage = when (it.screen) {
                 Screen.BROWSER -> it.beforePage
-                Screen.STARTING -> Screen.PASTE
+                Screen.STARTING -> Screen.HOME
                 else -> it.screen
             },
             pasteProblem = null,
@@ -168,16 +271,15 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         // The page itself says this, and it is opened again later.
         val url = pageAddress(page.url) ?: ui.value.pageUrl
         viewModelScope.launch {
-            val known = app.documents.findByUrl(url)?.takeIf { it.text == text }
-            if (known == null) {
-                mutableUi.update {
-                    it.copy(screen = Screen.READER, open = OpenText(UUID.randomUUID().toString(), title, text, isNew = true, url, andPlay))
-                }
+            val known = app.documents.findByUrl(url)
+            if (known?.text == text) {
+                present(known, andPlay)
             } else {
-                engine.setVoice(app.voice())
-                engine.open(known.id)
-                mutableUi.update { it.copy(screen = Screen.READER, open = known.toOpenText()) }
-                if (andPlay) play()
+                // An article that has changed, or that was only a preview before, stays the same item.
+                val id = known?.id ?: UUID.randomUUID().toString()
+                mutableUi.update {
+                    it.copy(screen = Screen.READER, open = OpenText(id, title, text, isNew = true, url, andPlay), isBeside = false)
+                }
             }
             setDraft("")
         }
@@ -216,10 +318,14 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
         mutableUi.update { it.copy(open = open.copy(isNew = false)) }
         setDraft("")
         viewModelScope.launch {
-            app.documents.save(StoredDocument(open.id, open.title, open.text, message.chunks, null, open.url))
-            engine.setVoice(app.voice())
-            engine.open(open.id)
-            if (open.andPlay) play()
+            // The player holds the text as it was.
+            if (playback.value.documentId == open.id) engine.stop()
+            val document = StoredDocument(
+                open.id, open.title, open.text, message.chunks, app.documents.load(open.id)?.position, open.url,
+            )
+            app.documents.save(document)
+            // The user may have moved on while it was being saved.
+            if (ui.value.open?.id == open.id) present(document, open.andPlay, ui.value.screen)
         }
     }
 
@@ -345,6 +451,7 @@ class ReadifyViewModel(application: Application) : AndroidViewModel(application)
 
     private companion object {
         const val TITLE_CHARS = 60
+        const val NOTICE_TITLE_CHARS = 40
         const val NOTHING_TO_READ = "There's no readable text in that."
     }
 }

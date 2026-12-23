@@ -45,6 +45,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+/** More than this is not read in a paid voice before the user agrees. */
+const val COST_WARNING_CHARS = 50_000
+
 enum class Waiting { PROVIDER, NO_CONNECTION }
 
 sealed interface PlaybackStatus {
@@ -105,6 +108,9 @@ class PlaybackEngine(
     private var startRefused = false
     private var billedBefore = 0
 
+    /** Only looking at a document must not change where it goes on from. */
+    private var wasMoved = false
+
     /** False while [position] is somewhere the player has not been sent yet. */
     private var playerAtPosition = false
     private var starting: Job? = null
@@ -149,22 +155,31 @@ class PlaybackEngine(
         }
         val opened = documents.load(documentId)?.takeIf { it.chunks.isNotEmpty() } ?: return
         stop()
+        show(opened, at)
+        publish()
+    }
+
+    private fun show(opened: StoredDocument, at: ReadingPosition? = null) {
         document = opened
+        wasMoved = false
         moveTo(opened.resolve(at ?: opened.position ?: opened.startOf(0)))
         voice?.let { newSession(opened, it) }
-        publish()
     }
 
     fun play() {
         val document = document ?: return
         if (voice == null || document.chunks.isEmpty()) return
         startRefused = false
+        wasMoved = true
         try {
             startService()
         } catch (_: IllegalStateException) {
             backgroundStartRefused()
             return
         }
+        scope.launch { documents.dequeue(document.id) }
+        // Puts it at the top of the list at once.
+        savePosition()
         player.play()
         if (!playerAtPosition || player.playbackState == Player.STATE_IDLE) start()
         publish()
@@ -195,6 +210,7 @@ class PlaybackEngine(
     fun seekTo(position: ReadingPosition) {
         val document = document ?: return
         moveTo(document.resolve(position))
+        wasMoved = true
         savePosition()
         if (player.playWhenReady) start()
         publish()
@@ -272,6 +288,7 @@ class PlaybackEngine(
         val target = position ?: return
         val index = target.chunkIndex
         val session = gate.value.session
+        wasMoved = true
         failure = null
         starting?.cancel()
         // Holds the audio back until the starting word is known, while the player shows as buffering.
@@ -325,10 +342,39 @@ class PlaybackEngine(
     }
 
     private fun finish() {
-        player.pause()
-        moveTo((document ?: return).startOf(0))
-        savePosition()
+        val done = document ?: return
+        moveTo(done.startOf(0))
+        wasMoved = false
+        scope.launch { saving.withLock { documents.finish(done.id) } }
+        // The player still wants to play in between, so the service stays in the foreground.
+        starting?.cancel()
+        starting = scope.launch {
+            val next = documents.next(done.id)?.takeIf { it.chunks.isNotEmpty() }
+            if (next == null || !player.playWhenReady) player.pause() else goOnTo(next)
+            publish()
+        }
         publish()
+    }
+
+    /** Leaves the document for the next in the queue, if there is one. */
+    suspend fun skipToNext(): Boolean {
+        val left = document ?: return false
+        val next = documents.next(left.id)?.takeIf { it.chunks.isNotEmpty() } ?: return false
+        if (document !== left || !player.playWhenReady) return false
+        savePosition()
+        goOnTo(next)
+        publish()
+        return true
+    }
+
+    private fun goOnTo(next: StoredDocument) {
+        starting?.cancel()
+        billedBefore = loader.billedChars.value
+        show(next)
+        // The user has to agree to spending this much, which needs the screen.
+        if (needsConnection() && remainingChars() > COST_WARNING_CHARS) return player.pause()
+        scope.launch { documents.dequeue(next.id) }
+        start()
     }
 
     private fun followPlayer() {
@@ -349,6 +395,7 @@ class PlaybackEngine(
 
     private fun savePosition() {
         followPlayer()
+        if (!wasMoved) return
         val id = document?.id ?: return
         val position = position ?: return
         lastSaved = SystemClock.elapsedRealtime()

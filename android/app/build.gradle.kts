@@ -71,7 +71,19 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["label"] = "Readify"
     }
+
+    buildTypes {
+        // Tests on a phone uninstall what they tested, so they get an app of their own.
+        create("device") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".tests"
+            manifestPlaceholders["label"] = "Readify tests"
+            matchingFallbacks += "debug"
+        }
+    }
+    testBuildType = "device"
 
     buildFeatures {
         compose = true
@@ -109,7 +121,7 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
 
-    debugImplementation(libs.compose.ui.test.manifest)
+    "deviceImplementation"(libs.compose.ui.test.manifest)
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)

@@ -1,8 +1,6 @@
 package io.github.nomadcxx.readify.ui
 
-import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,6 +8,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -35,7 +33,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import io.github.nomadcxx.readify.R
 import io.github.nomadcxx.readify.playback.PlaybackState
 import io.github.nomadcxx.readify.web.pageLink
 
@@ -48,11 +45,10 @@ fun PasteScreen(model: ReadifyViewModel) {
     val askForNotifications = rememberNotificationRequest()
 
     Column(Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp, bottom = 16.dp), Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Image(painterResource(R.drawable.wordmark), "Readify", Modifier.semantics { heading() })
-            ActionIcon(Icons.Settings, "Settings") { model.show(Screen.SETTINGS) }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            ActionIcon(Icons.Back, "Back", Modifier.offset(x = (-12).dp)) { model.show(Screen.HOME) }
+            Text("Add a link or text", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         }
-        if (playback.documentId != null && ui.open != null) ContinueCard(playback) { model.show(Screen.READER) }
         // A pasted link has nothing to check or change, so it opens at once.
         val paste = { text: String -> if (pageLink(text) != null) model.listen(text) else model.setDraft(text) }
         DraftCard(draft, link, playback.speed, model::setDraft, paste, Modifier.weight(1f))
@@ -70,26 +66,6 @@ fun PasteScreen(model: ReadifyViewModel) {
             Icon(if (link == null) Icons.Play else Icons.Web, null, Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
             Text(if (link == null) "Listen" else "Open page")
-        }
-    }
-}
-
-@Composable
-private fun ContinueCard(playback: PlaybackState, onClick: () -> Unit) = Surface(
-    onClick = onClick,
-    shape = MaterialTheme.shapes.medium,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-) {
-    Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(10.dp)) {
-        Text(playback.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
-        ReadingProgress(playback.progress)
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            Text("Continue listening", color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodySmall)
-            Text(
-                "${listeningTime(playback.remainingChars, playback.speed)} left",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
         }
     }
 }
@@ -123,10 +99,7 @@ private fun DraftCard(
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 if (draft.isBlank()) {
                     FilledTonalButton(
-                        onClick = {
-                            val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
-                            clip?.getItemAt(0)?.coerceToText(context)?.let { onPaste(it.toString()) }
-                        },
+                        onClick = { clipboardText(context)?.let(onPaste) },
                         modifier = Modifier.padding(bottom = 8.dp),
                     ) {
                         Icon(Icons.Paste, null, Modifier.size(18.dp))

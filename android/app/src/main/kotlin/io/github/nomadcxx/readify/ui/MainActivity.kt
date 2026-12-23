@@ -54,13 +54,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ReadifyScreens(model: ReadifyViewModel) {
     val ui by model.ui.collectAsState()
-    val home = if (ui.open != null) Screen.READER else Screen.PASTE
-    BackHandler(enabled = ui.screen != home) { model.show(home) }
+    BackHandler(enabled = ui.screen != Screen.HOME) { model.show(Screen.HOME) }
     when (ui.screen) {
+        Screen.HOME -> HomeScreen(model)
         Screen.PASTE -> PasteScreen(model)
         Screen.STARTING -> Unit
         Screen.READER -> ReaderScreen(model)
         Screen.BROWSER -> BrowserScreen(model, onClose = { model.show(ui.beforePage) })
-        Screen.SETTINGS -> SettingsScreen(model, onClose = { model.show(home) })
+        Screen.SETTINGS -> {
+            BackHandler { model.show(ui.beforeSettings) }
+            SettingsScreen(model, onClose = { model.show(ui.beforeSettings) })
+        }
     }
+    ui.costWarningChars?.let { CostWarning(it, model::answerCostWarning) }
 }

@@ -17,7 +17,7 @@ export JAVA_HOME=/path/to/jdk-17 ANDROID_HOME=/path/to/android-sdk
 
 The build also compiles the reader page from `src/android-reader`, so a change there needs no extra step.
 
-`./gradlew testDebugUnitTest` runs the unit tests. `./gradlew connectedDebugAndroidTest` runs the tests on the connected phone. It then **uninstalls Readify from that phone, with its saved text, settings and keys**.
+`./gradlew testDeviceUnitTest` runs the unit tests. `./gradlew connectedDeviceAndroidTest` runs the tests on the connected phone, in a separate app called Readify tests. It is uninstalled afterwards, and your own Readify is left alone.
 
 ## Listen to a web article
 
@@ -29,7 +29,7 @@ To start from a link:
 2. Close any cookie banner. The card at the bottom shows the title and listening time of what Readify found.
 3. Press **Listen**.
 
-Opening an article you have already started goes on from where you stopped, unless its text has changed.
+Opening an article you have already started goes on from where you stopped.
 
 Readify leaves out what sites put around their articles, such as promoted stories, newsletter invitations and comments. It also blocks requests to known ad servers. You can turn that off in Settings, under Websites. Substack and sign-in pages are never filtered.
 
@@ -40,6 +40,14 @@ You can also select text in another app and choose **Listen with Readify**. Shar
 If only a preview is free, Readify says so and offers to sign in. You can also sign in to Substack from Settings, under Websites. You sign in on the site's own page and stay signed in until you press **Sign out of all**.
 
 If Substack emails you a sign-in link, copy it and paste it into Readify. Opened in another browser, it signs in that browser instead.
+
+## Your list
+
+Everything you open stays on the home screen until you remove it. The ring around each Play button shows how much you have heard. Press it to go on from there, or tap the title to read along.
+
+- **Remove:** open an item's menu, swipe it to the left, or press the bin in the reader. **Undo** is offered for a few seconds, and then the text is deleted from the phone.
+- **Up next:** choose **Add to Up next** or **Play next** in an item's menu. When an article ends, the next one starts, also with the screen off. If you remove the article that is playing, Readify goes on with the next one.
+- Opening another article never stops the one you are hearing. Readify asks whether to play it now or later.
 
 ## Choose a voice
 
@@ -60,7 +68,7 @@ For a server at home, enter its address, such as `http://192.168.1.20:8880/v1`. 
 - Readify asks for the passage you hear and the two after it, never the whole text.
 - Passages you have heard stay on the phone, up to 150 MB, so hearing them again is free.
 - The player shows how many characters your provider has charged for.
-- Readify asks first when more than 50,000 characters are left to read with a paid voice.
+- Readify asks first when more than 50,000 characters are left to read with a paid voice. Up next stops before such a text.
 - It never changes provider unless you ask it to.
 
 ## Privacy
