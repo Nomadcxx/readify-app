@@ -1,0 +1,46 @@
+# Readify for Android
+
+Paste text into the app and listen to it, with the current sentence and word highlighted. It needs Android 10 or later.
+
+This is an early version. It reads pasted text only: links, shared pages and PDFs are not supported yet.
+
+## Build and install
+
+You need JDK 17, Node.js, pnpm and the Android SDK. Turn on USB debugging on the phone and connect it.
+
+```bash
+pnpm install
+cd android
+export JAVA_HOME=/path/to/jdk-17 ANDROID_HOME=/path/to/android-sdk
+./gradlew installDebug
+```
+
+The build also compiles the reader page from `src/android-reader`, so a change there needs no extra step.
+
+`./gradlew testDebugUnitTest` runs the unit tests. `./gradlew connectedDebugAndroidTest` runs the tests on the connected phone. It then **uninstalls Readify from that phone, with its saved text, settings and keys**.
+
+## Choose a voice
+
+Open Settings, choose who reads to you, then press **Test** and **Save**.
+
+| Choice | What it needs | Highlighting |
+| --- | --- | --- |
+| Speechify | Your Speechify API key | Each word |
+| OpenAI-compatible server | A server address, and a key if the server wants one | The current passage |
+| Phone voice | Nothing. It works offline and is free | The current passage |
+
+Tap the voice's name in the player to switch voices. The passage being read starts again in the new voice.
+
+For a server at home, enter its address, such as `http://192.168.1.20:8880/v1`. Android 17 asks whether Readify may reach your local network. Plain `http://` works only for the phone itself and your own network. Anything else needs `https://`.
+
+## Costs
+
+- Readify asks for the passage you hear and the two after it, never the whole text.
+- Passages you have heard stay on the phone, up to 150 MB, so hearing them again is free.
+- The player shows how many characters your provider has charged for.
+- Readify asks first when more than 50,000 characters are left to read with a paid voice.
+- It never changes provider unless you ask it to.
+
+## Privacy
+
+There is no Readify account, server or analytics. The provider you choose receives the text you play. Your text, position and audio stay on the phone and are left out of Android backups. API keys are encrypted with a key held in Android's keystore.

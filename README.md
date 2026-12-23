@@ -35,7 +35,7 @@ These previews use a sample article and a simulated speech provider.
 
 ## Quick Links
 
-[Listening guide](docs/guide.md) · [Voice setup](docs/guide.md#voices) · [Privacy and costs](docs/guide.md#privacy-and-costs) · [Shortcuts](#keyboard-shortcuts)
+[Listening guide](docs/guide.md) · [Voice setup](docs/guide.md#voices) · [Privacy and costs](docs/guide.md#privacy-and-costs) · [Shortcuts](#keyboard-shortcuts) · [Android app (early version)](docs/android.md)
 
 > [!NOTE]
 > You can use a browser voice without an API key. If you choose a cloud voice, your provider receives the text you play, including passages from local PDFs. Usage charges may apply.
