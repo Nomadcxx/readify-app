@@ -7,6 +7,7 @@
   "description": "Read web pages and PDFs aloud in Chromium with synchronized highlighting and your choice of browser, local or cloud voices.",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "build:android-reader": "vite build --config vite.android.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
