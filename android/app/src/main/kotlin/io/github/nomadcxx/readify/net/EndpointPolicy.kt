@@ -26,7 +26,14 @@ class EndpointPolicy(private val resolve: (String) -> List<InetAddress>) {
         } catch (_: UnknownHostException) {
             emptyList()
         }
-        return Lookup(addresses, judge(addresses.map(::reachOf), isHttps))
+        // Android cannot look up these names until the app may use the local network.
+        val isHiddenLocalName = addresses.isEmpty() && host.removeSuffix(".").endsWith(".local", ignoreCase = true)
+        val verdict = if (isHiddenLocalName) {
+            EndpointVerdict.NEEDS_LOCAL_PERMISSION
+        } else {
+            judge(addresses.map(::reachOf), isHttps)
+        }
+        return Lookup(addresses, verdict)
     }
 
     private fun judge(reaches: List<Reach>, isHttps: Boolean) = when {

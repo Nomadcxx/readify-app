@@ -16,6 +16,9 @@ class EndpointPolicyTest {
         "example.com" to listOf("93.184.215.14"),
         "localhost" to listOf("127.0.0.1", "::1"),
         "home.example" to listOf("192.168.1.5"),
+        "phone.local" to listOf("127.0.0.1"),
+        "nas.local" to listOf("192.168.1.5"),
+        "public.local" to listOf("93.184.215.14"),
         "mixed.example" to listOf("192.168.1.5", "93.184.215.14"),
         "phone-and-home.example" to listOf("127.0.0.1", "192.168.1.5"),
     )
@@ -116,6 +119,25 @@ class EndpointPolicyTest {
     fun `an unknown name is invalid over http only`() {
         assertVerdict(INVALID, "http://missing.example/v1")
         assertVerdict(OK, "https://missing.example/v1")
+    }
+
+    @Test
+    fun `an unknown local name needs permission before it can be looked up`() {
+        assertVerdict(
+            NEEDS_LOCAL_PERMISSION,
+            "http://server.local:8004/v1",
+            "https://server.local/v1",
+            "http://Server.LOCAL/v1",
+            "http://server.local./v1",
+        )
+        assertVerdict(INVALID, "http://serverlocal/v1", "http://server.local.example/v1")
+    }
+
+    @Test
+    fun `a local name that resolves follows its addresses`() {
+        assertVerdict(OK, "http://phone.local/v1", "https://public.local/v1")
+        assertVerdict(NEEDS_LOCAL_PERMISSION, "http://nas.local/v1")
+        assertVerdict(INSECURE, "http://public.local/v1")
     }
 
     @Test

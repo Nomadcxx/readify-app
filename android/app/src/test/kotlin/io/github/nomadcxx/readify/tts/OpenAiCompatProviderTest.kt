@@ -198,6 +198,49 @@ class OpenAiCompatProviderTest {
     }
 
     @Test
+    fun `an unknown local name is blocked without permission and unreachable with it`() = runTest {
+        for (scheme in listOf("http", "https")) {
+            var lookups = 0
+            val policy = EndpointPolicy {
+                lookups++
+                throw UnknownHostException(it)
+            }
+            val url = "$scheme://server.local/v1"
+
+            val blocked = failureOf { provider(url, policy = policy).synthesize(request()) }
+            assertEquals(scheme, Kind.LOCAL_NETWORK_BLOCKED, blocked.kind)
+            assertEquals(scheme, 1, lookups)
+
+            val unreachable = failureOf {
+                provider(url, policy = policy, localNetworkGranted = true).synthesize(request())
+            }
+            assertEquals(scheme, Kind.NETWORK, unreachable.kind)
+        }
+    }
+
+    @Test
+    fun `a local name that resolves only when connecting is still judged`() = runTest {
+        fun resolvingLater(address: String): EndpointPolicy {
+            var lookups = 0
+            return EndpointPolicy {
+                if (lookups++ == 0) throw UnknownHostException(it)
+                listOf(InetAddress.getByName(address))
+            }
+        }
+        val url = "http://server.local:${server.port}/v1"
+        server.enqueue(audio())
+
+        val public = failureOf {
+            provider(url, policy = resolvingLater("203.0.113.1"), localNetworkGranted = true).synthesize(request())
+        }
+        assertEquals(Kind.BAD_REQUEST, public.kind)
+        assertEquals(0, server.requestCount)
+
+        provider(url, policy = resolvingLater("127.0.0.1"), localNetworkGranted = true).synthesize(request())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun `lists voices given as names or objects`() = runTest {
         server.enqueue("""{"voices":["alloy",{"id":"v2","name":"Second"},{"name":"Only name"},{}]}""")
 
