@@ -1,126 +1,110 @@
 <div align="center">
-  <img src="public/readify.svg" width="400" alt="Readify">
+  <img src="assets/readify.svg" width="400" alt="Readify">
   <p>
-    <img src="https://img.shields.io/badge/Chromium-116%2B-14171C?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Chromium 116+">
-    <img src="https://img.shields.io/badge/Manifest-V3-14171C?style=for-the-badge" alt="Manifest V3">
+    <img src="https://img.shields.io/badge/Android-10%2B-14171C?style=for-the-badge&logo=android&logoColor=white" alt="Android 10 or later">
+    <img src="https://img.shields.io/badge/Kotlin-14171C?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin">
     <img src="https://img.shields.io/badge/TypeScript-14171C?style=for-the-badge&logo=typescript" alt="TypeScript">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-00876F?style=for-the-badge" alt="GPL-3.0 or later"></a>
   </p>
-  <p>Listen to web pages and PDFs in Chromium. Start at any paragraph or select a few lines.<br>
-  Follow the highlighted text, switch voices or keep listening in another tab.</p>
+  <p>Listen to articles, Substack posts and PDFs on Android.<br>
+  Share a page from your browser, follow the highlighted words or put the phone in your pocket.</p>
   <p>
-    <a href="https://github.com/Nomadcxx/readify/releases/latest/download/Readify.zip"><strong>Download Readify.zip</strong></a>
-    · <a href="#installation">Installation</a>
-    · <a href="https://github.com/Nomadcxx/readify/releases">Releases</a>
+    <a href="#install"><strong>Install</strong></a>
+    · <a href="docs/guide.md">Guide</a>
+    · <a href="#privacy-and-costs">Privacy and costs</a>
+    · <a href="https://github.com/Nomadcxx/readify">Browser extension</a>
   </p>
 </div>
 
-<img src="assets/showcase.webp" width="100%" alt="Readify highlights each word in an article about barn owls as the floating player reads the paragraph">
+<p align="center">
+  <img src="assets/list.webp" width="32%" alt="The home screen with two articles up next and a list of articles, a PDF and pasted text, each with its progress">
+  <img src="assets/article.webp" width="32%" alt="An article about owls with the current sentence and word highlighted above the player">
+  <img src="assets/pdf.webp" width="32%" alt="A two-column PDF with the current sentence and word highlighted on its page">
+</p>
 
 <details>
-<summary><strong>Preview Readify</strong> · Toolbar, voices and PDF reader</summary>
+<summary><strong>More</strong> · Choosing a voice</summary>
 
-#### Toolbar and voice picker
-
-<img src="assets/popup.webp" width="340" align="top" alt="Readify toolbar with page playback, PDF reader and speed controls">
-<img src="assets/voices.webp" width="380" align="top" alt="Dark floating player with the voice picker, model choices and saved voices">
-
-#### PDF reader
-
-![A local PDF with the current sentence and spoken word highlighted](assets/pdf.webp)
-
-These previews use a sample article and a simulated speech provider.
+<img src="assets/voices.webp" width="300" alt="A list of voices with their languages and a search field">
 
 </details>
 
-## Quick Links
-
-[Listening guide](docs/guide.md) · [Voice setup](docs/guide.md#voices) · [Privacy and costs](docs/guide.md#privacy-and-costs) · [Shortcuts](#keyboard-shortcuts) · [Android app (early version)](docs/android.md)
+The pictures show sample texts and a simulated speech provider.
 
 > [!NOTE]
-> You can use a browser voice without an API key. If you choose a cloud voice, your provider receives the text you play, including passages from local PDFs. Usage charges may apply.
+> This is an early version, and there is no ready-made download yet. You build it yourself, which takes one command once the tools are installed.
 
-## Installation
+## What it does
 
-### A · Install the prebuilt extension (recommended)
+- **Web articles:** share a page from your browser and pick Readify. It takes out the article and leaves behind menus, promoted stories, newsletter invitations and comments.
+- **Substack and subscriptions:** sign in on the site's own page inside Readify to open the posts you pay for. If only a preview is free, Readify says so.
+- **PDFs:** share or open a file, or follow a link to one. Readify shows its real pages, reads columns in order and leaves out repeated headers, footers and page numbers.
+- **Any text:** paste it, or select it in another app and choose **Listen with Readify**.
+- **Your list:** everything you open keeps its place until you remove it. Line up what comes next, and it plays on with the screen off.
 
-1. [Download **Readify.zip**](https://github.com/Nomadcxx/readify/releases/latest/download/Readify.zip) and extract it. Keep the `Readify` folder somewhere permanent. Your browser loads the extension from that folder.
-2. Open `chrome://extensions` in Chrome or Chromium, or `brave://extensions` in Brave. Turn on **Developer mode**.
-3. Click **Load unpacked** and select the `Readify` folder that contains `manifest.json`.
+Tap any line to listen from there. Scroll away to check something, then press **Follow Reading** to return.
 
-**Missing manifest?** GitHub's **Code → Download ZIP** gives you the source files. Download **Readify.zip** from [Releases](https://github.com/Nomadcxx/readify/releases/latest) and select the folder with `manifest.json` at its top level.
+## Install
 
-<details>
-<summary><strong>Update Readify</strong></summary>
-
-Download the latest **Readify.zip** and extract it to a temporary location. Replace the old extension folder with the new one at the same path. Click **Reload** on the Readify card in your browser's extensions page and refresh open articles. Keep the extension installed throughout to preserve your settings.
-
-</details>
-
-<details>
-<summary><strong>B · Build from source (optional)</strong></summary>
-
-For development, install Git, Node.js 24 and [pnpm 12](https://pnpm.io/installation).
+You need JDK 17, Node.js 24, [pnpm 12](https://pnpm.io/installation) and the [Android SDK](https://developer.android.com/studio). Turn on USB debugging on the phone and connect it.
 
 ```bash
-git clone https://github.com/Nomadcxx/readify.git
-cd readify
-pnpm install --frozen-lockfile
-pnpm build
+git clone https://github.com/Nomadcxx/readify-app.git
+cd readify-app/android
+export JAVA_HOME=/path/to/jdk-17 ANDROID_HOME=/path/to/android-sdk
+./gradlew installDebug
 ```
 
-Follow steps 2 and 3 above and select `dist/`. To update, run `git pull --ff-only` in the same checkout, repeat the two pnpm commands and click **Reload** on the Readify card.
-
-</details>
+To update, run `git pull --ff-only` and the last command again. Your list and settings stay.
 
 ### First listen
 
-Open Readify from the toolbar and click the gear. Under **Default TTS Provider**, choose **Browser Web Speech (Free)** and click **Save Changes**. For Speechify, ElevenLabs or an OpenAI-compatible server, follow the [voice setup guide](docs/guide.md#voices).
+Open Settings, choose who reads to you, then press **Test** and **Save**. **Phone voice** needs no account. Then share an article from your browser, pick Readify and press Play.
 
-Open an article in a new tab. Select a paragraph and click **Listen**, or choose **Listen to Page** from the toolbar.
+## Voices
 
-## Reading controls
-
-Hover over a paragraph and click the play button in the margin to start there. Click the voice name to switch providers or the speed button to change pace. Scroll away to check a reference, then click **Follow Reading** to return.
-
-For a PDF, open **PDF Reader** and drop in a file with selectable text. Click a paragraph or choose **Listen from Start**. [Opening web PDFs and scanned documents](docs/guide.md#pdfs)
-
-### Keyboard shortcuts
-
-| Shortcut | Action |
-| --- | --- |
-| `Alt+Shift+P` | Start, pause or resume the page |
-| `Alt+Shift+S` | Read selected text |
-| `Alt+Shift+←` | Go to the previous passage |
-| `Alt+Shift+→` | Go to the next passage |
-
-Change bindings at `chrome://extensions/shortcuts`. A passage can span several sentences.
-
-## Voices and highlighting
-
-| Provider | What you need | Highlighting |
+| Choice | What it needs | Highlighting |
 | --- | --- | --- |
-| Browser Web Speech | A browser or system voice | Word timing depends on the voice |
-| Speechify AI | A developer API key | Sentence and word |
-| ElevenLabs | An API key and voice ID | Sentence and word |
-| OpenAI / Local TTS | An OpenAI-compatible speech endpoint | Current passage |
+| Speechify | Your Speechify API key | Each word |
+| OpenAI-compatible server | A server address, and a key if the server wants one | The current passage |
+| Phone voice | Nothing. It works offline and is free | The current passage |
 
-Readify is an independent project. Speechify, ElevenLabs and OpenAI have no affiliation with it.
+A server at home works too, such as `http://192.168.1.20:8880/v1`. See [Choose a voice](docs/guide.md#choose-a-voice).
+
+Readify is an independent project. Speechify, OpenAI and Substack have no affiliation with it.
+
+## Privacy and costs
+
+- There is no Readify account, server or analytics. Articles and PDFs are prepared on the phone.
+- The voice provider you choose receives the text you play, including text from PDFs, and may charge for it. The phone voice sends nothing through Readify, though some voices on your phone may use the network.
+- Readify asks for the passage you hear and the two after it, never the whole text. The player shows how many characters were charged, and Readify asks first when a long text is about to cost money.
+- API keys are encrypted on the phone and left out of Android backups.
+
+The guide has [more on costs](docs/guide.md#costs) and [privacy](docs/guide.md#privacy).
+
+## Limits
+
+- Reading paid Substack posts after signing in has had little testing so far.
+- Scanned PDFs without text need text recognition (OCR) from another app first.
+- Tables, formulas and labels in figures are read as they stand, which can sound odd.
+- Some sites hide or cut their articles in ways Readify can't see past. Copy the text and paste it instead.
 
 ## Development
 
+The app in [`android/`](android) is written in Kotlin with Jetpack Compose. It shows articles and PDFs in an offline page written in TypeScript, in [`src/`](src), which Gradle builds into the app. The code that finds and highlights text comes from the [Readify extension](https://github.com/Nomadcxx/readify).
+
 ```bash
-pnpm typecheck
-pnpm test
-pnpm build
-pnpm test:e2e
+pnpm install && pnpm typecheck && pnpm test   # the page
+cd android
+./gradlew lintDebug testDeviceUnitTest        # the app
+./gradlew connectedDeviceAndroidTest          # on a connected phone
 ```
 
-The [end-to-end test](tests/e2e/extension.spec.ts) launches `/usr/bin/chromium` with a temporary profile. It uses a local speech server and a generated PDF, so you don't need credentials.
+The phone tests use a separate app called Readify tests and a fake voice provider, so they cost nothing and leave your own Readify alone.
 
-## Documentation
+## Credits
 
-See the [listening guide](docs/guide.md) for local server setup, voice filters, skip rules and troubleshooting. Check [what Readify stores](docs/guide.md#privacy-and-costs) before importing settings or playing confidential material.
+[PDF.js](https://mozilla.github.io/pdf.js/) by Mozilla (Apache 2.0) draws the PDFs. The reading typeface is [Literata](https://github.com/googlefonts/literata) (SIL Open Font License), and the icons come from [Lucide](https://lucide.dev) (ISC). The list of ad servers is the [AdAway default blocklist](https://github.com/AdAway/adaway.github.io) by Kicelo, Dominik Schuermann and contributors ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)).
 
 ## License
 

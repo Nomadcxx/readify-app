@@ -3,7 +3,7 @@ import {
   buildSpokenTextMap,
   createRangeFromSpokenOffsets,
 } from '../../src/content/extractor/skip-rules';
-import { DEFAULT_SETTINGS } from '../../src/shared/storage';
+import { SKIP_RULES } from './skip-rules';
 
 describe('buildSpokenTextMap & createRangeFromSpokenOffsets', () => {
   it('preserves exact DOM offsets across nested inline elements', () => {
@@ -18,7 +18,7 @@ describe('buildSpokenTextMap & createRangeFromSpokenOffsets', () => {
       n = walker.nextNode();
     }
 
-    const map = buildSpokenTextMap(nodes, DEFAULT_SETTINGS.skipRules);
+    const map = buildSpokenTextMap(nodes, SKIP_RULES);
     expect(map.spokenText).toBe('Hello wonderful world today.');
 
     const idx = map.spokenText.indexOf('wonderful');
@@ -38,7 +38,7 @@ describe('buildSpokenTextMap & createRangeFromSpokenOffsets', () => {
     const nodes = [p.firstChild as Text];
 
     const map = buildSpokenTextMap(nodes, {
-      ...DEFAULT_SETTINGS.skipRules,
+      ...SKIP_RULES,
       skipCitations: true,
       skipUrls: true,
     });
@@ -56,7 +56,7 @@ describe('buildSpokenTextMap & createRangeFromSpokenOffsets', () => {
       '<p id="p3">The model (released in 2026) supports many languages.</p>';
     const p = document.getElementById('p3')!;
     const map = buildSpokenTextMap([p.firstChild as Text], {
-      ...DEFAULT_SETTINGS.skipRules,
+      ...SKIP_RULES,
       skipParentheses: true,
     });
 

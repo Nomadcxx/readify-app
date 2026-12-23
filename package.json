@@ -1,35 +1,22 @@
 {
-  "name": "readify",
+  "name": "readify-app",
   "version": "0.1.0",
   "license": "GPL-3.0-or-later",
   "private": true,
   "type": "module",
-  "description": "Read web pages and PDFs aloud in Chromium with synchronized highlighting and your choice of browser, local or cloud voices.",
+  "description": "The reader page of Readify for Android: shows articles, PDFs and text, and marks what is being read.",
   "scripts": {
-    "build": "node scripts/build.mjs",
     "build:android-reader": "vite build --config vite.android.config.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "test:e2e": "playwright test",
-    "dev:export-settings": "node scripts/dev-export-settings.mjs"
+    "test:watch": "vitest"
   },
   "dependencies": {
-    "lucide-react": "^0.511.0",
-    "pdfjs-dist": "^5.3.31",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "pdfjs-dist": "^5.3.31"
   },
   "devDependencies": {
-    "@playwright/test": "^1.52.0",
-    "@tailwindcss/vite": "^4.1.8",
-    "@types/chrome": "^0.0.326",
     "@types/node": "^22.15.0",
-    "@types/react": "^19.1.2",
-    "@types/react-dom": "^19.1.2",
-    "@vitejs/plugin-react": "^4.5.0",
     "jsdom": "^26.1.0",
-    "tailwindcss": "^4.1.8",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
     "vitest": "^3.1.4"

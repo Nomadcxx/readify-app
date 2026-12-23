@@ -3,7 +3,7 @@ import {
   extractPageDocument,
   findChunkIndexForElement,
 } from '../../src/content/extractor';
-import { DEFAULT_SETTINGS } from '../../src/shared/storage';
+import { SKIP_RULES } from './skip-rules';
 
 describe('extractPageDocument', () => {
   it('extracts main article prose while skipping nav, footer, aside, cookie banner, and code blocks', () => {
@@ -22,7 +22,7 @@ describe('extractPageDocument', () => {
       <footer><p>Copyright 2026 Example Corp.</p></footer>
     `;
 
-    const extracted = extractPageDocument(document, DEFAULT_SETTINGS.skipRules);
+    const extracted = extractPageDocument(document, SKIP_RULES);
     const fullText = extracted.chunks.map((c) => c.text).join(' ');
 
     expect(fullText).toContain('Understanding Neural Speech Synthesis');
@@ -50,7 +50,7 @@ describe('extractPageDocument', () => {
       </article>
     `;
 
-    const extracted = extractPageDocument(document, DEFAULT_SETTINGS.skipRules);
+    const extracted = extractPageDocument(document, SKIP_RULES);
     expect(extracted.blocks.length).toBe(1);
     expect(extracted.blocks[0].inShadowRoot).toBe(true);
     expect(extracted.blocks[0].spokenText).toContain('open shadow root component');
