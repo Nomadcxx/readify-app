@@ -172,6 +172,31 @@ class SpeechifyProviderTest {
     }
 
     @Test
+    fun `a busy voice list is asked for twice at most`() = runTest {
+        repeat(5) { server.enqueue("", 503, "Retry-After" to "0") }
+
+        assertEquals(Kind.NETWORK, failureOf { provider().listVoices() }.kind)
+
+        assertEquals(2, server.requestCount)
+    }
+
+    /** OkHttp has its own handling for these, which can resend or fail in other ways. */
+    @Test
+    fun `other statuses OkHttp acts on are reported after one request`() = runTest {
+        for (status in listOf(407, 408, 421)) {
+            for (attempt in listOf<suspend () -> Unit>({ provider().listVoices() }, { provider().synthesize(request()) })) {
+                val before = server.requestCount
+                repeat(3) { server.enqueue("", status) }
+
+                assertEquals("$status", Kind.BAD_REQUEST, failureOf(attempt).kind)
+
+                assertEquals("$status", 1, server.requestCount - before)
+                server.drain()
+            }
+        }
+    }
+
+    @Test
     fun `a retry can succeed`() = runTest {
         server.enqueue("busy", 429)
         server.enqueue(speech())

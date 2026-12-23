@@ -63,14 +63,20 @@ class OpenAiCompatProvider(
     }
 
     override suspend fun testConnection(): Result<String> = connectionResult {
-        ifSupported { call("models") }
+        ifOffered { call("models") }
         val count = listVoices().size
         "Connected ($count ${if (count == 1) "voice" else "voices"})."
     }
 
     private suspend fun voiceList(path: String): List<VoiceInfo> {
-        val list = ifSupported { call(path) { header("Accept", "application/json") }.json(NAME).voices() }
-        return list.orEmpty().mapNotNull { voice ->
+        val reply = ifOffered { call(path) { header("Accept", "application/json") } } ?: return emptyList()
+        val list = try {
+            reply.json(NAME).voices()
+        } catch (_: ProviderException) {
+            // Servers with a web page often answer unknown paths with it.
+            return emptyList()
+        }
+        return list.mapNotNull { voice ->
             when (voice) {
                 is JsonPrimitive -> voice.content.takeIf { voice.isString }?.let { voiceInfo(it, it) }
                 is JsonObject -> {
@@ -84,11 +90,11 @@ class OpenAiCompatProvider(
 
     private fun voiceInfo(id: String, name: String) = VoiceInfo(id, name, "en-US", listOf(model))
 
-    /** Many servers only offer speech, so a refused or unreadable list is not a failure. */
-    private inline fun <T> ifSupported(block: () -> T): T? = try {
+    /** Many servers only offer speech, so a missing list is not a failure. */
+    private inline fun <T> ifOffered(block: () -> T): T? = try {
         block()
     } catch (e: ProviderException) {
-        if (e.kind != Kind.BAD_REQUEST && e.kind != Kind.BAD_RESPONSE) throw e
+        if (!e.isMissingEndpoint) throw e
         null
     }
 

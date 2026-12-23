@@ -7,6 +7,7 @@ import android.speech.tts.Voice
 import io.github.nomadcxx.readify.model.ProviderId
 import io.github.nomadcxx.readify.tts.ProviderException.Kind
 import java.io.File
+import java.util.Locale
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
@@ -22,19 +23,15 @@ class DeviceVoiceProvider(private val context: Context) : TtsProvider {
     override val id = ProviderId.DEVICE
 
     override suspend fun listVoices(): List<VoiceInfo> = withEngine { engine ->
-        engine.usableVoices()
+        engine.voices.orEmpty().filter(::worksOffline)
             .map { VoiceInfo(it.name, "${it.locale.displayName} (${it.name})", it.locale.toLanguageTag(), emptyList()) }
             .sortedBy { it.name }
     }
 
-    /** An empty voice ID means the phone's default voice. The voice decides the language. */
+    /** The voice decides the language. */
     override suspend fun synthesize(request: SynthesisRequest): SynthesisResult = withEngine { engine ->
-        if (request.voiceId.isNotEmpty()) {
-            val voice = engine.usableVoices().find { it.name == request.voiceId }
-            if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
-                throw ProviderException(Kind.BAD_REQUEST, "That voice isn't installed on this phone. Choose another in Settings.")
-            }
-        }
+        val voice = chooseVoice(engine.voices.orEmpty(), engine.defaultVoice, request.voiceId)
+        if (engine.setVoice(voice) != TextToSpeech.SUCCESS) throw synthesisFailed()
         val file = File.createTempFile("device-voice", ".wav", context.cacheDir)
         try {
             engine.speakTo(file, request.text)
@@ -50,7 +47,7 @@ class DeviceVoiceProvider(private val context: Context) : TtsProvider {
 
     override suspend fun testConnection(): Result<String> = connectionResult {
         val count = listVoices().size
-        if (count == 0) throw ProviderException(Kind.BAD_RESPONSE, "This phone has no voices installed.")
+        if (count == 0) throw noOfflineVoice()
         "Ready ($count ${if (count == 1) "voice" else "voices"} on this phone)."
     }
 
@@ -65,11 +62,6 @@ class DeviceVoiceProvider(private val context: Context) : TtsProvider {
         } finally {
             engine.shutdown()
         }
-    }
-
-    /** Leaves out voices still to be downloaded, and ones that send the text to a server. */
-    private fun TextToSpeech.usableVoices(): List<Voice> = voices.orEmpty().filter {
-        !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
     }
 
     private suspend fun TextToSpeech.speakTo(file: File, text: String) {
@@ -107,3 +99,30 @@ class DeviceVoiceProvider(private val context: Context) : TtsProvider {
         val SPEAK_TIMEOUT = 2.minutes
     }
 }
+
+/**
+ * An empty [id] means the phone's default voice, or the nearest one that works offline. A voice the
+ * user chose is never swapped for another.
+ */
+internal fun chooseVoice(voices: Collection<Voice>, default: Voice?, id: String): Voice {
+    val offline = voices.filter(::worksOffline)
+    if (id.isNotEmpty()) {
+        return offline.find { it.name == id } ?: throw ProviderException(
+            Kind.BAD_REQUEST,
+            "That voice doesn't work offline on this phone. Choose another in Settings.",
+        )
+    }
+    val locale = default?.locale ?: Locale.getDefault()
+    return offline.find { it.name == default?.name }
+        ?: offline.find { it.locale == locale }
+        ?: offline.find { it.locale.language == locale.language }
+        ?: offline.firstOrNull()
+        ?: throw noOfflineVoice()
+}
+
+/** False for voices still to be downloaded, and for ones that send the text to a server. */
+private fun worksOffline(voice: Voice) = !voice.isNetworkConnectionRequired &&
+    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in voice.features.orEmpty()
+
+private fun noOfflineVoice() =
+    ProviderException(Kind.BAD_RESPONSE, "This phone has no voice that works offline.")

@@ -268,6 +268,56 @@ class OpenAiCompatProviderTest {
         assertEquals(listOf("alloy"), provider().listVoices().map { it.id })
     }
 
+    private suspend fun assertListAndTestFail(label: String, kind: Kind, provider: () -> OpenAiCompatProvider) {
+        assertEquals("$label, voices", kind, failureOf { provider().listVoices() }.kind)
+        val tested = provider().testConnection().exceptionOrNull()
+        assertEquals("$label, test", kind, (tested as? ProviderException)?.kind)
+    }
+
+    @Test
+    fun `listing and testing report refused addresses`() = runTest {
+        for (url in listOf("http://203.0.113.1/v1", "ftp://x", "")) {
+            assertListAndTestFail(url, Kind.BAD_REQUEST) { provider(url) }
+        }
+
+        val url = "http://changing.example:${server.port}/v1"
+        assertListAndTestFail("changes when connecting", Kind.BAD_REQUEST) {
+            provider(url, policy = changingName("127.0.0.1", "203.0.113.1"))
+        }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `listing and testing report a redirecting server`() = runTest {
+        val target = "Location" to "http://localhost:${otherServer.port}/v1/models"
+        repeat(4) { server.enqueue("", 302, target) }
+        otherServer.enqueue("[]")
+
+        assertListAndTestFail("redirect", Kind.BAD_RESPONSE) { provider() }
+
+        assertEquals(2, server.requestCount)
+        assertEquals(0, otherServer.requestCount)
+    }
+
+    @Test
+    fun `only a missing list falls back to the configured voice`() = runTest {
+        for (status in listOf(404, 405, 410)) {
+            repeat(2) { server.enqueue("", status) }
+            assertEquals("$status", listOf("alloy"), provider().listVoices().map { it.id })
+        }
+        server.enqueue("", 400)
+        assertEquals(Kind.BAD_REQUEST, failureOf { provider().listVoices() }.kind)
+    }
+
+    @Test
+    fun `a busy voice list is asked for twice at most`() = runTest {
+        repeat(5) { server.enqueue("", 503, "Retry-After" to "0") }
+
+        assertEquals(Kind.NETWORK, failureOf { provider().listVoices() }.kind)
+
+        assertEquals(2, server.requestCount)
+    }
+
     @Test
     fun `testing the connection succeeds when the server answers`() = runTest {
         server.enqueue("{}")

@@ -20,9 +20,8 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import okio.BufferedSink
 
 /**
  * Shared by the network providers. A redirect could take the key to another host, and OkHttp's own
@@ -41,8 +40,21 @@ internal val providerHttpClient: OkHttpClient by lazy {
             val quick = chain.request().method == "GET"
             (if (quick) chain.withReadTimeout(20, TimeUnit.SECONDS) else chain).proceed(chain.request())
         }
+        // OkHttp resends some requests by itself, such as after a 503 with "Retry-After: 0". Failing here,
+        // before it sees the status, leaves send() as the only place that retries.
+        .addNetworkInterceptor { chain ->
+            val response = chain.proceed(chain.request())
+            if (!response.isSuccessful) response.use { throw StatusException(it.code) }
+            response
+        }
         .build()
 }
+
+private class StatusException(val status: Int) : IOException("HTTP $status")
+
+/** True if the server answered that it has nothing at this path. */
+internal val ProviderException.isMissingEndpoint: Boolean
+    get() = (cause as? StatusException)?.status in setOf(404, 405, 410, 501)
 
 internal class HttpReply(val contentType: String?, val body: ByteArray)
 
@@ -64,10 +76,7 @@ private suspend fun OkHttpClient.sendOnce(request: Request, server: String): Htt
         call.enqueue(object : Callback {
             override fun onResponse(call: Call, response: Response) {
                 val reply = try {
-                    response.use {
-                        if (!it.isSuccessful) throw statusError(it.code, server)
-                        HttpReply(it.header("Content-Type"), it.body.bytes())
-                    }
+                    response.use { HttpReply(it.header("Content-Type"), it.body.bytes()) }
                 } catch (e: IOException) {
                     return onFailure(call, e)
                 }
@@ -76,7 +85,11 @@ private suspend fun OkHttpClient.sendOnce(request: Request, server: String): Htt
 
             override fun onFailure(call: Call, e: IOException) {
                 continuation.resumeWithException(
-                    e as? ProviderException ?: ProviderException(Kind.NETWORK, "Couldn't reach $server."),
+                    when (e) {
+                        is ProviderException -> e
+                        is StatusException -> statusError(e.status, server).apply { initCause(e) }
+                        else -> ProviderException(Kind.NETWORK, "Couldn't reach $server.")
+                    },
                 )
             }
         })
@@ -103,22 +116,8 @@ internal fun Request.Builder.key(key: String) = apply {
     header("Authorization", "Bearer $key")
 }
 
-internal fun Request.Builder.postJson(json: JsonObject) = post(
-    object : RequestBody() {
-        private val bytes = json.toString().encodeToByteArray()
-
-        override fun contentType() = "application/json".toMediaType()
-
-        override fun contentLength() = bytes.size.toLong()
-
-        override fun writeTo(sink: BufferedSink) {
-            sink.write(bytes)
-        }
-
-        /** Stops OkHttp resending by itself after some 503 responses. */
-        override fun isOneShot() = true
-    },
-)
+internal fun Request.Builder.postJson(json: JsonObject) =
+    post(json.toString().encodeToByteArray().toRequestBody("application/json".toMediaType()))
 
 internal fun HttpUrl.resolvePath(path: String): HttpUrl = newBuilder().addPathSegments(path).build()
 
