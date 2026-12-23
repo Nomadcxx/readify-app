@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <!-- Without this, Android hides the installed text-to-speech engines. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
+    <!-- Users enter their own server addresses, so plain HTTP cannot be limited here.
+         EndpointPolicy refuses it for anything outside the phone and private networks. -->
+    <application
+        android:allowBackup="false"
+        android:label="Readify"
+        android:usesCleartextTraffic="true" />
+</manifest>

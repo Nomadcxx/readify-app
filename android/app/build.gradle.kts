@@ -1,0 +1,94 @@
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+/** Builds the shared TypeScript reader page into this app's assets. */
+abstract class BuildReader @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:Internal
+    abstract val repository: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val output: DirectoryProperty
+
+    @TaskAction
+    fun build() {
+        exec.exec {
+            workingDir(repository)
+            commandLine("pnpm", "build:android-reader", "--outDir", output.get().asFile.path)
+        }
+    }
+}
+
+val repositoryRoot = rootProject.layout.projectDirectory.dir("..")
+
+val installReaderDependencies = tasks.register<Exec>("installReaderDependencies") {
+    inputs.files(
+        repositoryRoot.file("package.json"),
+        repositoryRoot.file("pnpm-lock.yaml"),
+        repositoryRoot.file("pnpm-workspace.yaml"),
+    )
+    outputs.file(repositoryRoot.file("node_modules/.modules.yaml"))
+    workingDir(repositoryRoot)
+    commandLine("pnpm", "install", "--frozen-lockfile")
+}
+
+val buildReader = tasks.register<BuildReader>("buildReader") {
+    dependsOn(installReaderDependencies)
+    repository = repositoryRoot
+    sources.from(
+        repositoryRoot.dir("src"),
+        repositoryRoot.file("package.json"),
+        repositoryRoot.file("pnpm-lock.yaml"),
+        repositoryRoot.file("tsconfig.json"),
+        repositoryRoot.file("vite.android.config.ts"),
+    )
+    // The same folder `pnpm build:android-reader` uses by itself.
+    output = layout.buildDirectory.dir("generated/reader")
+}
+
+android {
+    namespace = "io.github.nomadcxx.readify"
+    compileSdk = 37
+    buildToolsVersion = "37.0.0"
+
+    defaultConfig {
+        applicationId = "io.github.nomadcxx.readify"
+        minSdk = 29
+        targetSdk = 37
+        versionCode = 1
+        versionName = "0.1.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(buildReader, BuildReader::output)
+    }
+}
+
+dependencies {
+    implementation(libs.coroutines.core)
+    implementation(libs.okhttp)
+    implementation(libs.serialization.json)
+
+    testImplementation(libs.coroutines.test)
+    testImplementation(libs.junit)
+    testImplementation(libs.okhttp.mockwebserver)
+
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+}
