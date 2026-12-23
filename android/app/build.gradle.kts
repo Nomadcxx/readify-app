@@ -4,6 +4,7 @@ import org.gradle.process.ExecOperations
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
 }
 
@@ -57,7 +58,10 @@ val buildReader = tasks.register<BuildReader>("buildReader") {
 
 android {
     namespace = "io.github.nomadcxx.readify"
-    compileSdk = 37
+    compileSdk {
+        // Compose needs at least 37.1.
+        version = release(37) { minorApiLevel = 1 }
+    }
     buildToolsVersion = "37.0.0"
 
     defaultConfig {
@@ -67,6 +71,10 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildFeatures {
+        compose = true
     }
 
     compileOptions {
@@ -82,6 +90,9 @@ androidComponents {
 }
 
 dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.activity.compose)
+    implementation(libs.compose.material3)
     implementation(libs.coroutines.android)
     implementation(libs.coroutines.core)
     implementation(libs.media3.exoplayer)
@@ -89,6 +100,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.room.runtime)
     implementation(libs.serialization.json)
+    implementation(libs.webkit)
     ksp(libs.room.compiler)
 
     testImplementation(libs.coroutines.test)
@@ -97,6 +109,10 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.robolectric)
 
+    debugImplementation(libs.compose.ui.test.manifest)
+
+    androidTestImplementation(platform(libs.compose.bom))
+    androidTestImplementation(libs.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.test.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }

@@ -53,6 +53,7 @@ export function startReader(win: Window & { readifyHost?: ReadifyHost }): void {
   const doc = win.document;
   let current: LoadedDocument | null = null;
   let following = true;
+  let shownId: string | null = null;
 
   const send = (message: ReaderMessage) => host.postMessage(JSON.stringify(message));
   const setFollowing = (value: boolean) => {
@@ -68,6 +69,8 @@ export function startReader(win: Window & { readifyHost?: ReadifyHost }): void {
 
     try {
       const root = renderText(doc, message.title, message.text);
+      if (documentId !== shownId) doc.documentElement.scrollTop = 0;
+      shownId = documentId;
       const extracted = extractPageDocumentFromRoot(doc, root, message.skipRules);
       const { chunks, totalChars } = extracted;
       if (chunks.length === 0) {

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- DayNight also tells the reader page whether the phone is in dark mode. -->
+    <style name="Theme.Readify" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+    </style>
+</resources>

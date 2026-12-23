@@ -33,7 +33,7 @@ data class HighlightSettings(
 
 /** An empty [language] lets the provider decide. */
 @Serializable
-data class VoiceSettings(val voiceId: String, val model: String, val language: String)
+data class VoiceSettings(val voiceId: String, val model: String, val language: String, val name: String = "")
 
 /** API keys are not here: they belong in [SecretStore]. */
 @Serializable

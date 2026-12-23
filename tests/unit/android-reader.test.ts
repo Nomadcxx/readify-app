@@ -124,6 +124,14 @@ describe('renderText', () => {
     expect(paragraphs().map((p) => p.textContent)).toEqual(['First line\nsecond line.', 'Next.']);
   });
 
+  it('marks a short first line without a full stop as the headline', () => {
+    const headline = (text: string) => renderText(document, '', text).querySelector('.headline');
+    expect(headline('How owls fly\n\nA barn owl is quiet.')?.textContent).toBe('How owls fly');
+    expect(headline('A barn owl is quiet.\n\nVery quiet.')).toBeNull();
+    expect(headline('How owls fly')).toBeNull();
+    expect(headline('Two\nlines\n\nMore.')).toBeNull();
+  });
+
   it('keeps offsets correct after emoji', () => {
     const root = renderText(document, '', '👩‍🚀 Hello there.');
     const { chunks, blocks } = extractPageDocumentFromRoot(document, root, NO_SKIPS);
@@ -246,6 +254,16 @@ describe('reader page', () => {
     expect(destroy).not.toHaveBeenCalled();
     send(loadText('Another.', { documentId: 'd2' }));
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens another document at its top, but keeps the place when reloading one', () => {
+    const { send } = openReader();
+    send(loadText('Hello there.'));
+    document.documentElement.scrollTop = 300;
+    send(loadText('Hello there.'));
+    expect(document.documentElement.scrollTop).toBe(300);
+    send(loadText('Other text.', { documentId: 'd2' }));
+    expect(document.documentElement.scrollTop).toBe(0);
   });
 
   it('reports follow changes, and resets them for a new document', () => {

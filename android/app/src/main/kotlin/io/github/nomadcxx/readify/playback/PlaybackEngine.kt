@@ -67,6 +67,8 @@ data class PlaybackState(
     val sync: ActiveSyncPosition? = null,
     val speed: Float = 1f,
     val remainingChars: Int = 0,
+    val totalChars: Int = 0,
+    val passages: Int = 0,
     /** What providers have charged for since this document was opened. */
     val billedChars: Int = 0,
     /** Android would not let playback start from the background. The user must open Readify. */
@@ -371,6 +373,8 @@ class PlaybackEngine(
             sync = sync,
             speed = player.playbackParameters.speed,
             remainingChars = remainingChars(),
+            totalChars = document?.chunks.orEmpty().sumOf { it.text.length },
+            passages = document?.chunks.orEmpty().size,
             billedChars = loader.billedChars.value - billedBefore,
             startRefused = startRefused,
         )

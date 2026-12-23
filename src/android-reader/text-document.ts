@@ -14,6 +14,11 @@ export function renderText(doc: Document, title: string, text: string): Element 
     paragraph.textContent = block.trim();
     root.appendChild(paragraph);
   }
+  // A pasted article usually starts with its headline.
+  const first = root.firstElementChild;
+  if (first && root.childElementCount > 1 && /^.{1,120}[^.,:;\s]$/u.test(first.textContent ?? '')) {
+    first.className = 'headline';
+  }
 
   doc.body.replaceChildren(heading, root);
   return root;
